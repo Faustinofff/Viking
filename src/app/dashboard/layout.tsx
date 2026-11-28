@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useAppStore } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { PLANES_SUSCRIPCION, formatearPrecio } from "@/lib/experimental";
+import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 import { PLANES_PREMIUM, premiumHabilitaPersonalizacion, premiumHabilitaPaginaWeb } from "@/lib/data";
 import { esPaginaWebVisible } from "@/lib/pagina-web";
 import { ThemeToggle, useThemeMode } from "@/components/theme-toggle";
@@ -346,7 +347,13 @@ useAppStore.getState().refreshBrandingEnabled();
                         </p>
                         <p className="text-xs text-white/45 leading-snug">{PLAN_UPGRADE_BENEFICIO[p.id] ?? ""}</p>
                       </div>
-                      <span className="shrink-0 text-sm font-bold text-accent">${formatearPrecio(p.precioMuestra)} ARS</span>
+                      <div className="shrink-0 text-right">
+                        <span className="block text-sm font-bold text-accent">${formatearPrecio(p.precioMuestra)} ARS</span>
+                        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
+                          <PrecioReferencia precio={p.precioMuestra} className="text-[10px] text-white/30" />
+                          <EtiquetaPromo />
+                        </div>
+                      </div>
                     </button>
                   ))}
                 </div>

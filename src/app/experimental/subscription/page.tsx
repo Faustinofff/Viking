@@ -9,6 +9,7 @@ import {
   formatearFecha,
   planSuscripcionPorId,
 } from "@/lib/experimental";
+import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 
 interface Suscripcion {
   id: string;
@@ -334,6 +335,10 @@ export default function SuscripcionPage() {
                   ${formatearPrecio(plan.precioMuestra)}
                   <span className="text-[10px] font-medium text-white/40">/mes</span>
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <PrecioReferencia precio={plan.precioMuestra} className="text-[10px] text-white/30" />
+                  <EtiquetaPromo />
+                </div>
                 <ul className="text-[11px] text-white/50 space-y-0.5 pt-1">
                   <li>· Premium Viking</li>
                   {plan.personalizacion && <li>· Personalización</li>}
@@ -369,6 +374,10 @@ export default function SuscripcionPage() {
                           ${formatearPrecio(p.precioMuestra)}
                           <span className="text-[10px] font-medium text-white/40">/mes</span>
                         </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <PrecioReferencia precio={p.precioMuestra} className="text-[10px] text-white/30" />
+                          <EtiquetaPromo />
+                        </div>
                         <ul className="text-[11px] text-white/50 space-y-0.5 pt-1">
                           <li>· Premium Viking</li>
                           {p.personalizacion && <li>· Personalización</li>}

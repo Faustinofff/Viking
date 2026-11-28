@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAppStore } from "@/lib/store";
 import { PLANES_TIER, esCoachGratuito } from "@/lib/data";
 import { formatearPrecio, planSuscripcionPorId } from "@/lib/experimental";
+import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 
 export default function PlanesPremiumPage() {
   const usuarioActual = useAppStore((s) => s.usuarioActual);
@@ -101,7 +102,11 @@ export default function PlanesPremiumPage() {
                 <p className="mt-3">
                   <span className="text-3xl font-extrabold text-white">${formatearPrecio(sub.precioMuestra)}</span>
                   <span className="text-sm text-white/40 ml-1">/ mes</span>
+                  <EtiquetaPromo className="ml-2 align-middle" />
                 </p>
+                <div className="mt-0.5 text-xs text-white/30">
+                  <PrecioReferencia precio={sub.precioMuestra} />
+                </div>
                 <p className="text-xs text-white/30 mt-1">Se cobra solo todos los meses. Podés cancelar cuando quieras.</p>
                 <div className="mt-4 border-t border-white/[0.06] pt-3">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-2">Incluye</p>

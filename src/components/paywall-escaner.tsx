@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, Check } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { PLAN_ALUMNO_IA, formatearPrecio } from "@/lib/experimental";
+import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 
 const BENEFICIOS = [
   "Sacá una foto de tu plato y la IA estima calorías, proteínas, carbohidratos y grasas.",
@@ -92,12 +93,18 @@ export default function PaywallEscaner() {
           </ul>
 
           <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-4 space-y-3">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-3">
               <span className="text-sm font-semibold text-white">Suscripción mensual</span>
-              <span className="text-lg font-extrabold text-accent">
-                ${formatearPrecio(PLAN_ALUMNO_IA.precioMuestra)}
-                <span className="text-[10px] font-medium text-white/40">/mes</span>
-              </span>
+              <div className="text-right">
+                <span className="text-lg font-extrabold text-accent">
+                  ${formatearPrecio(PLAN_ALUMNO_IA.precioMuestra)}
+                  <span className="text-[10px] font-medium text-white/40">/mes</span>
+                </span>
+                <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5">
+                  <PrecioReferencia precio={PLAN_ALUMNO_IA.precioMuestra} className="text-[10px] text-white/30" />
+                  <EtiquetaPromo />
+                </div>
+              </div>
             </div>
 
             <label className="block text-left">

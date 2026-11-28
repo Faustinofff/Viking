@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode } from "react";
 import Link from "next/link";
+import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
+import { formatearPrecio } from "@/lib/experimental";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -519,9 +521,9 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { name: "Viking", price: "16.999", desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Viking IA"], cta: "Elegir Viking" },
-              { name: "Viking Marca", price: "24.999", desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.", period: "/mes", badge: "Más popular", popular: true, features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"], cta: "Elegir Viking Marca" },
-              { name: "Viking Marca + Página web", price: "34.999", desc: "Todo lo de Viking Marca, más tu página web profesional.", period: "/mes", badge: null, popular: false, features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"], cta: "Elegir Viking Marca + Página web" },
+              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Viking IA"], cta: "Elegir Viking" },
+              { name: "Viking Marca", price: 24999, desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.", period: "/mes", badge: "Más popular", popular: true, features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"], cta: "Elegir Viking Marca" },
+              { name: "Viking Marca + Página web", price: 34999, desc: "Todo lo de Viking Marca, más tu página web profesional.", period: "/mes", badge: null, popular: false, features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"], cta: "Elegir Viking Marca + Página web" },
             ].map((plan, i) => (
               <FadeIn key={plan.name} delay={i * 80}>
                 <div className={`relative flex flex-col rounded-2xl border p-5 transition-all duration-300 hover:scale-[1.02] ${
@@ -539,9 +541,15 @@ export default function LandingPage() {
                     <p className="text-xs text-white/40 mt-1 leading-relaxed">{plan.desc}</p>
                   </div>
                   <div className="mb-5">
-                    <span className="text-sm text-white/40">$</span>
-                    <span className="text-2xl font-extrabold text-white">{plan.price}</span>
-                    <span className="text-xs text-white/40">{plan.period}</span>
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-sm text-white/40">$</span>
+                      <span className="text-2xl font-extrabold text-white">{formatearPrecio(plan.price)}</span>
+                      <span className="text-xs text-white/40">{plan.period}</span>
+                      <EtiquetaPromo className="ml-1" />
+                    </div>
+                    <div className="mt-0.5">
+                      <PrecioReferencia precio={plan.price} className="text-xs text-white/30" />
+                    </div>
                   </div>
                   <ul className="space-y-2 mb-6 flex-1">
                     {plan.features.map((f) => (
