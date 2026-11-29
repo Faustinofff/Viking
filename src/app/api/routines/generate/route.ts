@@ -560,6 +560,7 @@ type LlamadaIA = {
   finishReason: string;
   status: number;
   modelo: string;
+  notas?: string;
 };
 
 /** Adaptador OpenAI-compatible de Gemini: el mismo proyecto/key que usa el escáner. */
@@ -774,12 +775,13 @@ Respuesta:
           ],
           true,
         );
-        llamadas.push(reparada);
+        const reparadaConNota: LlamadaIA = { ...reparada, notas: "reparacion" };
+        llamadas.push(reparadaConNota);
         const parsedJson = extractJson(reparada.content);
         if (parsedJson) {
           const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
           if (routine.dias.length > 0) {
-            await persistirLlamadas(usuario.id, llamadas, reparada, motivoFallo);
+            await persistirLlamadas(usuario.id, llamadas, reparadaConNota, motivoFallo);
             return NextResponse.json(routine);
           }
         }
@@ -811,6 +813,7 @@ Respuesta:
 async function persistirLlamadas(userId: string, llamadas: LlamadaIA[], exitosa: LlamadaIA | null, motivoFallo: string): Promise<void> {
   for (const llamada of llamadas) {
     const esExitosa = exitosa !== null && llamada === exitosa;
+    const notas = [llamada.notas, llamada.finishReason ? `finish:${llamada.finishReason}` : ""].filter(Boolean).join(" · ");
     await guardarUso(userId, registrarUsoIA({
       userId,
       modelo: llamada.modelo,
@@ -818,7 +821,7 @@ async function persistirLlamadas(userId: string, llamadas: LlamadaIA[], exitosa:
       estado: esExitosa ? "exitosa" : "fallida",
       ...(esExitosa ? {} : { motivo: motivoFallo || "gemini_error" }),
       requestId: llamada.requestId,
-      ...(llamada.finishReason ? { notas: `finish:${llamada.finishReason}` } : {}),
+      ...(notas ? { notas } : {}),
     }));
   }
 }
