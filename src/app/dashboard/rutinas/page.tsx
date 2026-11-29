@@ -6,6 +6,8 @@ import { useAppStore, type WeekDay, type DiaRutina, type Rutina } from "@/lib/st
 import { useConfirmToast } from "@/components/toast";
 import { useCoachOnboarding } from "@/components/coach-onboarding";
 import { getCurrentWeekIndex, ejercicioWeekValue, updateWorkoutPlan, esCoachGratuito } from "@/lib/data";
+import { supabase } from "@/lib/supabase";
+import { correoHabilitadoParaIA } from "@/lib/ai-access";
 
 const DIAS_SEMANA: { value: WeekDay; label: string }[] = [
   { value: "lunes", label: "Lunes" },
@@ -284,7 +286,33 @@ export default function RutinasPage() {
     }
   };
 
-  const esCuentaPruebaCoach = usuarioActual?.rol === "coach" && usuarioActual?.email?.toLowerCase() === "faustinofiordalisi@gmail.com";
+  const esCuentaPruebaCoach = usuarioActual?.rol === "coach" && correoHabilitadoParaIA(usuarioActual?.email);
+
+  const [consumoIA, setConsumoIA] = useState<any>(null);
+  const [consumoError, setConsumoError] = useState("");
+
+  const tokenSupabase = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.access_token ?? "";
+  };
+
+  useEffect(() => {
+    if (!esCuentaPruebaCoach) return;
+    (async () => {
+      try {
+        const token = await tokenSupabase();
+        if (!token) return;
+        const res = await fetch("/api/routines/generate/usage", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (res.ok) setConsumoIA(await res.json());
+        else setConsumoError("No se pudo consultar el consumo.");
+      } catch {
+        setConsumoError("No se pudo consultar el consumo.");
+      }
+    })();
+  }, [esCuentaPruebaCoach]);
 
   const generarConIA = async () => {
     if (!aiPrompt.trim() || aiLoading) return;
@@ -292,9 +320,11 @@ export default function RutinasPage() {
     setAiError("");
     setAiInfo("");
     try {
+      const token = await tokenSupabase();
+      if (!token) throw new Error("Sesión expirada. Volvé a entrar.");
       const res = await fetch("/api/routines/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           prompt: aiPrompt.trim(),
           ejercicios: ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
@@ -352,7 +382,20 @@ export default function RutinasPage() {
       if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) infos.push(`No encontrados en tu biblioteca: ${data.noEncontrados.join(", ")}`);
       if (typeof data.aclaraciones === "string" && data.aclaraciones.trim()) infos.push(data.aclaraciones.trim());
       setAiInfo(infos.join(" · "));
-      setShowAi(false);
+      if (data.iaFallida) {
+        setAiError(`Gemini no pudo generar la rutina (${data.motivoIA ?? "error"}). Se armó una rutina automática: no la cuentes como una prueba de IA.`);
+        setShowAi(true);
+      } else {
+        setShowAi(false);
+      }
+      try {
+        const resConsumo = await fetch("/api/routines/generate/usage", {
+          headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+        });
+        if (resConsumo.ok) setConsumoIA(await resConsumo.json());
+      } catch {
+        // El consumo también queda en los logs del servidor.
+      }
     } catch (e: any) {
       setAiError(e?.message || "Error al generar la rutina.");
     }
@@ -880,6 +923,40 @@ export default function RutinasPage() {
                 {aiError && <p className="text-sm text-red-400">{aiError}</p>}
                 {aiInfo && <p className="text-xs text-amber-300/80">{aiInfo}</p>}
               </div>
+            )}
+
+            {esCuentaPruebaCoach && (
+              <details className="mb-6 glass rounded-lg border border-white/[0.06] px-4 py-2 text-[11px] text-white/40">
+                <summary className="cursor-pointer select-none">Consumo de IA (estimado)</summary>
+                {consumoError ? (
+                  <p className="mt-2 text-red-400">{consumoError}</p>
+                ) : consumoIA?.totales ? (
+                  <div className="mt-2 space-y-1">
+                    <p>
+                      {consumoIA.totales.generaciones} generaciones · {consumoIA.totales.exitosas} exitosas ·{" "}
+                      {consumoIA.totales.fallidas} fallidas
+                    </p>
+                    <p>
+                      Tokens: {consumoIA.totales.inputTokens} entrada / {consumoIA.totales.outputTokens} salida /{" "}
+                      {consumoIA.totales.totalTokens} total
+                    </p>
+                    <p>
+                      USD estimado: {Number(consumoIA.totales.costoInputUsd).toFixed(6)} entrada +{" "}
+                      {Number(consumoIA.totales.costoOutputUsd).toFixed(6)} salida ={" "}
+                      <span className="text-white/70">${Number(consumoIA.totales.costoTotalUsd).toFixed(6)}</span>
+                    </p>
+                    {(consumoIA.usos ?? []).map((u: any) => (
+                      <p key={u.id} className="text-white/30">
+                        {new Date(u.fecha).toLocaleString()} · {u.modelo} · {u.inputTokens}/{u.outputTokens} tokens ·{" "}
+                        {u.estado === "exitosa" ? "OK" : `fallida (${u.motivo ?? "error"})`} · ${Number(u.costoTotalUsd).toFixed(6)}
+                      </p>
+                    ))}
+                    <p className="text-white/25">Estimación por tarifas publicadas; no es el importe facturado por Google.</p>
+                  </div>
+                ) : (
+                  <p className="mt-2">Sin generaciones registradas todavía.</p>
+                )}
+              </details>
             )}
 
             <div className="space-y-4 mb-6">

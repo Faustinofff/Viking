@@ -1,7 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { correoHabilitadoParaIA } from "@/lib/ai-access";
+import { registrarUsoIA, type UsoIA } from "@/lib/ai-usage";
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const dynamic = "force-dynamic";
+
+// Misma base URL y key que el escáner: mismo proyecto y facturación de Google AI Studio.
+const VISION_BASE_URL = (process.env.VISION_BASE_URL ?? "").replace(/\/$/, "");
+const VISION_API_KEY = process.env.VISION_API_KEY;
+const VISION_MODEL = (process.env.VISION_MODEL ?? "").trim();
+// Variable opcional para cambiar el modelo sin tocar código. Por defecto, el del escáner.
+const ROUTINES_GEMINI_MODEL = (process.env.ROUTINES_GEMINI_MODEL ?? "").trim();
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+
+async function getUserFromToken(token: string): Promise<{ id: string; email: string; rol: string } | null> {
+  const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data, error } = await client.auth.getUser(token);
+  if (error || !data?.user) return null;
+  let rol = "";
+  if (SUPABASE_SERVICE_KEY) {
+    const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    const { data: profile } = await admin.from("profiles").select("role").eq("id", data.user.id).maybeSingle();
+    rol = String((profile as any)?.role ?? "").toLowerCase();
+  }
+  return { id: data.user.id, email: String(data.user.email ?? ""), rol };
+}
 
 type EjercicioInput = { id: string; nombre: string; grupoMuscular: string };
 type EjercicioOut = { ejercicioId: string; series?: number; reps?: number; descansoSegundos?: number; notas?: string };
@@ -523,39 +551,120 @@ function selectCatalog(prompt: string, ejercicios: EjercicioInput[]): EjercicioI
   return picked;
 }
 
-// ─── Llamada a Groq ─────────────────────────────────────────
+// ─── Llamada a Gemini (OpenAI-compatible) ───────────────────
 
-async function callGroq(messages: { role: string; content: string }[], model: string, responseFormat?: boolean) {
-  const body: Record<string, any> = {
-    model,
-    messages,
-    temperature: 0.7,
-    max_tokens: 2200,
-  };
-  if (responseFormat) body.response_format = { type: "json_object" };
-  const res = await fetch(GROQ_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${GROQ_API_KEY}`,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const errBody = await res.text();
-    console.error("[Groq routine error]", res.status, model, errBody);
-    throw new Error(`groq_${res.status}`);
+type LlamadaIA = {
+  content: string;
+  usage: Record<string, number>;
+  requestId: string;
+  finishReason: string;
+  status: number;
+  modelo: string;
+};
+
+/** Adaptador OpenAI-compatible de Gemini: el mismo proyecto/key que usa el escáner. */
+async function callGemini(messages: { role: string; content: string }[], responseFormat?: boolean): Promise<LlamadaIA> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  const startedAt = Date.now();
+  const modelo = ROUTINES_GEMINI_MODEL || VISION_MODEL;
+  try {
+    const body: Record<string, any> = {
+      model: modelo,
+      messages,
+      temperature: 0.7,
+      max_tokens: 2200,
+    };
+    if (responseFormat) body.response_format = { type: "json_object" };
+    const res = await fetch(`${VISION_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${VISION_API_KEY}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const raw = await res.text();
+    const data = safeJson(raw);
+    const usage = data?.usage ?? data?.usageMetadata ?? {};
+    const requestId = res.headers.get("x-request-id") ?? data?.id ?? "";
+    const base: Omit<LlamadaIA, "content"> = {
+      usage: {
+        ...(typeof usage.prompt_tokens === "number" ? { input: usage.prompt_tokens } : {}),
+        ...(typeof usage.completion_tokens === "number" ? { output: usage.completion_tokens } : {}),
+        ...(typeof usage.total_tokens === "number" ? { total: usage.total_tokens } : {}),
+      },
+      requestId,
+      finishReason: data?.choices?.[0]?.finish_reason ?? "",
+      status: res.status,
+      modelo,
+    };
+
+    if (!res.ok) {
+      const motivo = datosErrorIA(res.status, raw, data);
+      console.warn("[Gemini routine] llamada fallida", JSON.stringify({
+        status: res.status, modelo, motivo, requestId, usage: base.usage,
+      }));
+      const err: any = new Error(motivo);
+      err.detalle = { ...base, content: "" };
+      throw err;
+    }
+
+    const content = data?.choices?.[0]?.message?.content ?? "";
+    console.info("[Gemini routine] llamada", JSON.stringify({
+      status: res.status, modelo, finishReason: base.finishReason, requestId,
+      usage: base.usage, ms: Date.now() - startedAt,
+    }));
+    return { ...base, content };
+  } catch (e: any) {
+    if (e?.name === "AbortError") {
+      console.warn("[Gemini routine] timeout", JSON.stringify({ modelo, ms: Date.now() - startedAt }));
+      throw new Error("gemini_timeout");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timeout);
   }
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content ?? "";
+}
+
+function safeJson(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Errores estandarizados: nunca incluyen el body crudo (puede contener datos sensibles). */
+function datosErrorIA(status: number, raw: string, data?: any): string {
+  const msg = String(data?.error?.message ?? "").toLowerCase();
+  if (status === 401 || status === 403 || msg.includes("api key")) return "gemini_auth";
+  if (status === 429 || msg.includes("rate") || msg.includes("quota")) return "gemini_rate_limit";
+  if (status >= 500) return "gemini_provider";
+  if (!raw.trim()) return "gemini_empty_response";
+  return `gemini_${status}`;
 }
 
 // ─── Endpoint ───────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  let usuario: { id: string; email: string; rol: string } | null = null;
   try {
-    if (!GROQ_API_KEY) {
-      return NextResponse.json({ error: "GROQ_API_KEY no configurada." }, { status: 500 });
+    const auth = req.headers.get("authorization") ?? "";
+    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    if (!token) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+      console.error("[Gemini routine] Supabase no configurado");
+      return NextResponse.json({ error: "Servicio no configurado" }, { status: 500 });
+    }
+    usuario = await getUserFromToken(token);
+    if (!usuario) return NextResponse.json({ error: "Sesión inválida o expirada" }, { status: 401 });
+    if (!correoHabilitadoParaIA(usuario.email) || usuario.rol !== "coach") {
+      return NextResponse.json({ error: "La generación con IA está en fase de pruebas y no está habilitada para tu cuenta." }, { status: 403 });
+    }
+    if (!VISION_BASE_URL || !VISION_API_KEY) {
+      return NextResponse.json({ error: "El proveedor de IA no está configurado." }, { status: 500 });
     }
 
     const body = await req.json();
@@ -628,61 +737,136 @@ Respuesta:
 
     const user = `CATÁLOGO DE EJERCICIOS (id|nombre|grupo):\n${catalogText}\n\nPEDIDO DEL COACH:\n${prompt}`;
 
-    const attempts: Array<[string, boolean]> = [
-      ["llama-3.3-70b-versatile", true],
-      ["llama-3.3-70b-versatile", false],
-      ["llama-3.1-8b-instant", true],
-      ["llama-3.1-8b-instant", false],
-      ["openai/gpt-oss-20b", false],
-    ];
-
-    // Primera pasada: probar modelos, parsear al vuelo.
-    const contents: string[] = [];
-    for (const [model, rf] of attempts) {
-      try {
-        const content = await callGroq([{ role: "system", content: system }, { role: "user", content: user }], model, rf);
-        if (!content.trim()) continue;
-        contents.push(content);
-        const parsedJson = extractJson(content);
+    // Máximo 2 llamadas: principal + reparación. Siempre el mismo proveedor/modelo.
+    const mensajes = [{ role: "system", content: system }, { role: "user", content: user }];
+    const llamadas: LlamadaIA[] = [];
+    let contenido = "";
+    let motivoFallo = "";
+    try {
+      const llamada = await callGemini(mensajes, true);
+      llamadas.push(llamada);
+      contenido = llamada.content;
+      if (!contenido.trim()) {
+        motivoFallo = "gemini_empty_response";
+      } else {
+        const parsedJson = extractJson(contenido);
         if (parsedJson) {
           const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
-          if (routine.dias.length > 0) return NextResponse.json(routine);
-        }
-      } catch {}
-    }
-
-    // Segunda pasada: reparar el mejor contenido devuelto.
-    if (contents.length > 0) {
-      const repairSystem = "El siguiente texto debería ser un objeto JSON válido según el formato pedido. Devolvé EXCLUSIVAMENTE el JSON corregido y parseable, sin markdown ni texto extra. Si faltan días o ejercicios, completá razonablemente.";
-      try {
-        const repaired = await callGroq(
-          [
-            { role: "system", content: repairSystem },
-            { role: "user", content: contents[0] },
-          ],
-          "llama-3.3-70b-versatile",
-          true,
-        );
-        if (repaired.trim()) {
-          const parsedJson = extractJson(repaired);
-          if (parsedJson) {
-            const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
-            if (routine.dias.length > 0) return NextResponse.json(routine);
+          if (routine.dias.length > 0) {
+            await persistirLlamadas(usuario.id, llamadas, llamada, motivoFallo);
+            return NextResponse.json(routine);
           }
         }
-      } catch {}
+        motivoFallo = parsedJson ? "rutina_incompleta" : "json_invalido";
+      }
+    } catch (e: any) {
+      if (e?.detalle) llamadas.push(e.detalle);
+      motivoFallo = e?.message ?? "gemini_error";
     }
 
-    // Tercera pasada: construcción determinista (NUNCA devuelve "formato no válido").
+    // Reparación: una sola llamada extra, con el usage real de esa segunda llamada.
+    if (contenido.trim() && motivoFallo === "json_invalido") {
+      try {
+        const reparada = await callGemini(
+          [
+            { role: "system", content: "El siguiente texto debería ser un objeto JSON válido según el formato pedido. Devolvé EXCLUSIVAMENTE el JSON corregido y parseable, sin markdown ni texto extra. Si faltan días o ejercicios, completá razonablemente." },
+            { role: "user", content: contenido },
+          ],
+          true,
+        );
+        llamadas.push(reparada);
+        const parsedJson = extractJson(reparada.content);
+        if (parsedJson) {
+          const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
+          if (routine.dias.length > 0) {
+            await persistirLlamadas(usuario.id, llamadas, reparada, motivoFallo);
+            return NextResponse.json(routine);
+          }
+        }
+        motivoFallo = parsedJson ? "rutina_incompleta" : "json_invalido";
+      } catch (e: any) {
+        if (e?.detalle) llamadas.push(e.detalle);
+        motivoFallo = e?.message ?? "gemini_error";
+      }
+    }
+
+    // Registramos el consumo real de TODAS las llamadas, aunque la generación haya fallado.
+    await persistirLlamadas(usuario.id, llamadas, null, motivoFallo);
+
+    // Fallback determinista: se conserva, pero NUNCA se contabiliza como IA exitosa.
     const det = diversifyRoutine(buildDeterministic(prompt, ejercicios), ejercicios);
     if (det.dias.length > 0) {
-      det.aclaraciones = (det.aclaraciones ? det.aclaraciones + " · " : "") + "Armado automáticamente. Revisá series/reps antes de guardar.";
-      return NextResponse.json(det);
+      det.aclaraciones = (det.aclaraciones ? det.aclaraciones + " · " : "") + `No se pudo completar la generación con IA (${motivoFallo || "error"}). Armado automáticamente. Revisá series/reps antes de guardar.`;
+      return NextResponse.json({ ...det, iaFallida: true, motivoIA: motivoFallo || "gemini_error" });
     }
 
-    return NextResponse.json({ error: "No pude entender el pedido para armar una rutina. Probá indicando días o grupos musculares." }, { status: 422 });
+    return NextResponse.json({ error: `No se pudo generar la rutina con IA (${mensajeAmigable(motivoFallo)}). Probá de nuevo.` }, { status: 502 });
   } catch (err: any) {
-    console.error("routine generate error:", err);
-    return NextResponse.json({ error: err?.message || "Error interno" }, { status: 500 });
+    console.error("routine generate error:", String(err?.message ?? err));
+    return NextResponse.json({ error: "Error interno al generar la rutina." }, { status: 500 });
   }
+}
+
+/** Persiste cada llamada real. Solo la que entregó la rutina se marca como exitosa. */
+async function persistirLlamadas(userId: string, llamadas: LlamadaIA[], exitosa: LlamadaIA | null, motivoFallo: string): Promise<void> {
+  for (const llamada of llamadas) {
+    const esExitosa = exitosa !== null && llamada === exitosa;
+    await guardarUso(userId, registrarUsoIA({
+      userId,
+      modelo: llamada.modelo,
+      usage: llamada.usage,
+      estado: esExitosa ? "exitosa" : "fallida",
+      ...(esExitosa ? {} : { motivo: motivoFallo || "gemini_error" }),
+      requestId: llamada.requestId,
+      ...(llamada.finishReason ? { notas: `finish:${llamada.finishReason}` } : {}),
+    }));
+  }
+}
+
+/** Persiste en profiles.avatar_url (mismo blob JSON del escáner) sin tocar otras claves. */
+async function guardarUso(userId: string, uso: UsoIA): Promise<void> {
+  try {
+    console.info("[Gemini routine] uso", JSON.stringify({
+      userId: uso.userId, fecha: uso.fecha, modelo: uso.modelo, input: uso.inputTokens,
+      output: uso.outputTokens, total: uso.totalTokens, estado: uso.estado, motivo: uso.motivo,
+      requestId: uso.requestId, costoInputUsd: uso.costoInputUsd, costoOutputUsd: uso.costoOutputUsd,
+      costoTotalUsd: uso.costoTotalUsd, estimado: true,
+    }));
+    if (!SUPABASE_SERVICE_KEY) return;
+    const client = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    const { data: profile } = await client.from("profiles").select("avatar_url").eq("id", userId).maybeSingle();
+    let blob: Record<string, any> = {};
+    let originalUrl = "";
+    if (profile?.avatar_url) {
+      try {
+        const parsed = JSON.parse(profile.avatar_url);
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          blob = parsed;
+          originalUrl = typeof parsed._url === "string" ? parsed._url : "";
+        } else {
+          originalUrl = profile.avatar_url;
+        }
+      } catch {
+        originalUrl = profile.avatar_url;
+      }
+    }
+    const usos = Array.isArray(blob.iaUsage) ? blob.iaUsage : [];
+    usos.unshift(uso);
+    if (usos.length > 50) usos.length = 50;
+    blob.iaUsage = usos;
+    if (originalUrl) blob._url = originalUrl;
+    const { error } = await client.from("profiles").update({ avatar_url: JSON.stringify(blob) }).eq("id", userId);
+    if (error) console.warn("[Gemini routine] no se pudo persistir consumo", error.message);
+  } catch (e: any) {
+    console.warn("[Gemini routine] no se pudo persistir consumo", String(e?.message ?? e));
+  }
+}
+
+function mensajeAmigable(motivo: string): string {
+  if (motivo === "gemini_auth") return "error de autenticación del proveedor";
+  if (motivo === "gemini_rate_limit") return "cuota o límite del proveedor";
+  if (motivo === "gemini_timeout") return "tiempo de espera agotado";
+  if (motivo === "gemini_provider") return "error temporal del proveedor";
+  if (motivo === "json_invalido") return "respuesta inválida del modelo";
+  return motivo || "error desconocido";
 }
