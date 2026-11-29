@@ -23,13 +23,11 @@ export function PrecioReferencia({
 }) {
   return (
     <span
-      className={`inline-flex flex-wrap items-baseline gap-x-1 ${className}`}
+      className={`inline-flex items-baseline ${className}`}
       title="Precio de referencia comercial. No corresponde a un precio cobrado anteriormente."
+      aria-label={`Precio de referencia comercial: $${formatearPrecio(precioReferencia(precio))}`}
     >
       <span className="line-through decoration-white/40">${formatearPrecio(precioReferencia(precio))}</span>
-      <span className="text-[9px] font-normal normal-case tracking-normal text-white/30">
-        (referencia comercial)
-      </span>
     </span>
   );
 }
