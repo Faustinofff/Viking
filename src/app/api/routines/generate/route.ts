@@ -38,6 +38,54 @@ type RutinaResult = { nombreSugerido: string; dias: DiaOut[]; noEncontrados: str
 
 const DIAS_VALIDOS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"];
 
+/**
+ * Esquema estricto del endpoint OpenAI-compatible de Gemini.
+ * Los campos opcionales se omiten cuando son valores por defecto: el servidor
+ * los completa en resolveRoutine. Esto reduce tokens de salida sin perder datos.
+ */
+const SCHEMA_RUTINA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    nombreSugerido: { type: "string" },
+    dias: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          nombre: { type: "string" },
+          diaSemana: { type: "string", enum: DIAS_VALIDOS },
+          ejercicios: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                ejercicioId: { type: "string" },
+                series: { type: "integer", minimum: 1, maximum: 20 },
+                reps: { type: "integer", minimum: 1, maximum: 200 },
+                descansoSegundos: { type: "integer", minimum: 10, maximum: 600 },
+                notas: { type: "string" },
+              },
+              required: ["ejercicioId"],
+            },
+          },
+        },
+        required: ["nombre", "diaSemana", "ejercicios"],
+      },
+    },
+    noEncontrados: { type: "array", items: { type: "string" } },
+    aclaraciones: { type: "string" },
+  },
+  required: ["nombreSugerido", "dias"],
+};
+
+const RESPONSE_FORMAT_RUTINA = {
+  type: "json_schema",
+  json_schema: { name: "rutina", strict: true, schema: SCHEMA_RUTINA },
+};
+
 // ─── Normalización y matching ───────────────────────────────
 
 function norm(s: string) {
@@ -387,37 +435,45 @@ function stripTrailingCommas(s: string) {
   return s.replace(/,(\s*[}\]])/g, "$1");
 }
 
-function tryParse(s: string): any | null {
+function tryParseConDetalle(s: string, primerError: { mensaje: string }): any | null {
   const variants = [
     s,
     s.replace(/\bNone\b/g, "null").replace(/\bTrue\b/g, "true").replace(/\bFalse\b/g, "false").replace(/\bundefined\b/g, "null"),
     s.replace(/'/g, '"'),
   ];
   for (const v of variants) {
-    try { const p = JSON.parse(v); if (p && typeof p === "object") return p; } catch {}
+    try { const p = JSON.parse(v); if (p && typeof p === "object") return p; } catch (e: any) {
+      if (!primerError.mensaje) primerError.mensaje = String(e?.message ?? "JSON inválido");
+    }
   }
   return null;
 }
 
-function extractJson(text: string): any | null {
+/** Igual que extractJson, pero devuelve el motivo concreto para la reparación. */
+function extractJsonDetallado(text: string): { parsed: any | null; error?: string } {
   let t = String(text ?? "").replace(/^\uFEFF/, "").trim();
-  if (!t) return null;
+  if (!t) return { parsed: null, error: "La respuesta está vacía." };
 
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fence) t = fence[1].trim();
 
-  const direct = tryParse(t);
-  if (direct) return direct;
+  const primerError = { mensaje: "" };
+  const direct = tryParseConDetalle(t, primerError);
+  if (direct) return { parsed: direct };
 
   const start = t.indexOf("{");
   const end = t.lastIndexOf("}");
   if (start !== -1 && end > start) {
-    const slice = t.slice(start, end + 1);
-    const cleaned = stripTrailingCommas(slice);
-    const p = tryParse(cleaned);
-    if (p) return p;
+    const cleaned = stripTrailingCommas(t.slice(start, end + 1));
+    const parsed = tryParseConDetalle(cleaned, primerError);
+    if (parsed) return { parsed };
   }
-  return null;
+  return {
+    parsed: null,
+    error: primerError.mensaje
+      ? `No se pudo parsear el JSON (${primerError.mensaje}).`
+      : "No se encontró un objeto JSON en la respuesta.",
+  };
 }
 
 // ─── Resolución de rutina a partir de JSON parseado ─────────
@@ -488,6 +544,58 @@ function resolveRoutine(parsed: any, ejercicios: EjercicioInput[]): RutinaResult
   return { nombreSugerido, dias, noEncontrados, aclaraciones };
 }
 
+type ValidacionRoutine = { routine?: RutinaResult; error?: string; tipo?: "formato" | "contenido" };
+
+/** Valida la estructura acordada con el esquema y conserva los datos válidos. */
+function validarYResolver(parsed: any, ejercicios: EjercicioInput[]): ValidacionRoutine {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { error: "La respuesta debe ser un objeto con nombreSugerido y dias.", tipo: "formato" };
+  }
+  if (typeof parsed.nombreSugerido !== "string" || !parsed.nombreSugerido.trim()) {
+    return { error: "Falta 'nombreSugerido' como cadena no vacía.", tipo: "formato" };
+  }
+  if (!Array.isArray(parsed.dias)) {
+    return { error: "Falta 'dias' como array.", tipo: "formato" };
+  }
+  if (parsed.dias.length === 0) {
+    return { error: "El array 'dias' está vacío.", tipo: "formato" };
+  }
+  if (parsed.noEncontrados !== undefined && !Array.isArray(parsed.noEncontrados)) {
+    return { error: "'noEncontrados' debe ser un array de cadenas.", tipo: "formato" };
+  }
+  if (parsed.aclaraciones !== undefined && typeof parsed.aclaraciones !== "string") {
+    return { error: "'aclaraciones' debe ser una cadena.", tipo: "formato" };
+  }
+
+  for (let i = 0; i < parsed.dias.length; i++) {
+    const d = parsed.dias[i];
+    if (!d || typeof d !== "object" || Array.isArray(d)) {
+      return { error: `dias[${i}] debe ser un objeto.`, tipo: "formato" };
+    }
+    if (typeof d.nombre !== "string" || !d.nombre.trim()) {
+      return { error: `dias[${i}].nombre debe ser una cadena no vacía.`, tipo: "formato" };
+    }
+    if (typeof d.diaSemana !== "string" || !DIAS_VALIDOS.includes(canonDia(d.diaSemana))) {
+      return { error: `dias[${i}].diaSemana debe ser un día válido (lunes..domingo).`, tipo: "formato" };
+    }
+    if (!Array.isArray(d.ejercicios)) {
+      return { error: `dias[${i}].ejercicios debe ser un array.`, tipo: "formato" };
+    }
+    for (let j = 0; j < d.ejercicios.length; j++) {
+      const ej = d.ejercicios[j];
+      if (!ej || typeof ej !== "object" || Array.isArray(ej) || typeof ej.ejercicioId !== "string" || !ej.ejercicioId.trim()) {
+        return { error: `dias[${i}].ejercicios[${j}].ejercicioId debe ser una cadena no vacía.`, tipo: "formato" };
+      }
+    }
+  }
+
+  const routine = diversifyRoutine(resolveRoutine(parsed, ejercicios), ejercicios);
+  if (routine.dias.length === 0) {
+    return { error: "Ningún ejercicioId coincide con el catálogo; no quedaron días válidos.", tipo: "contenido" };
+  }
+  return { routine };
+}
+
 // ─── Selección de catálogo (evita límites de tokens) ────────
 
 function selectCatalog(prompt: string, ejercicios: EjercicioInput[]): EjercicioInput[] {
@@ -553,6 +661,8 @@ function selectCatalog(prompt: string, ejercicios: EjercicioInput[]): EjercicioI
 
 // ─── Llamada a Gemini (OpenAI-compatible) ───────────────────
 
+type TipoLlamadaIA = "original" | "reparacion";
+
 type LlamadaIA = {
   content: string;
   usage: Record<string, number>;
@@ -560,11 +670,16 @@ type LlamadaIA = {
   finishReason: string;
   status: number;
   modelo: string;
+  tipo: TipoLlamadaIA;
   notas?: string;
 };
 
 /** Adaptador OpenAI-compatible de Gemini: el mismo proyecto/key que usa el escáner. */
-async function callGemini(messages: { role: string; content: string }[], responseFormat?: boolean): Promise<LlamadaIA> {
+async function callGemini(
+  messages: { role: string; content: string }[],
+  responseFormat: Record<string, any> | undefined,
+  tipo: TipoLlamadaIA,
+): Promise<LlamadaIA> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
   const startedAt = Date.now();
@@ -576,7 +691,7 @@ async function callGemini(messages: { role: string; content: string }[], respons
       temperature: 0.7,
       max_tokens: 2200,
     };
-    if (responseFormat) body.response_format = { type: "json_object" };
+    if (responseFormat) body.response_format = responseFormat;
     const res = await fetch(`${VISION_BASE_URL}/chat/completions`, {
       method: "POST",
       headers: {
@@ -600,12 +715,13 @@ async function callGemini(messages: { role: string; content: string }[], respons
       finishReason: data?.choices?.[0]?.finish_reason ?? "",
       status: res.status,
       modelo,
+      tipo,
     };
 
     if (!res.ok) {
       const motivo = datosErrorIA(res.status, raw, data);
       console.warn("[Gemini routine] llamada fallida", JSON.stringify({
-        status: res.status, modelo, motivo, requestId, usage: base.usage,
+        status: res.status, modelo, tipo, motivo, requestId, usage: base.usage,
       }));
       const err: any = new Error(motivo);
       err.detalle = { ...base, content: "" };
@@ -614,7 +730,7 @@ async function callGemini(messages: { role: string; content: string }[], respons
 
     const content = data?.choices?.[0]?.message?.content ?? "";
     console.info("[Gemini routine] llamada", JSON.stringify({
-      status: res.status, modelo, finishReason: base.finishReason, requestId,
+      status: res.status, modelo, tipo, finishReason: base.finishReason, requestId,
       usage: base.usage, ms: Date.now() - startedAt,
     }));
     return { ...base, content };
@@ -645,6 +761,57 @@ function datosErrorIA(status: number, raw: string, data?: any): string {
   if (status >= 500) return "gemini_provider";
   if (!raw.trim()) return "gemini_empty_response";
   return `gemini_${status}`;
+}
+
+type EvaluacionIA = {
+  routine?: RutinaResult;
+  motivo?: string;
+  error?: string;
+  reparable?: boolean;
+  parsed?: any;
+};
+
+/** Convierte la respuesta en rutina o en un error concreto, sin inventar ni descartar datos válidos. */
+function evaluarRespuesta(contenido: string, ejercicios: EjercicioInput[], finishReason: string): EvaluacionIA {
+  if (!contenido.trim()) {
+    return { motivo: "gemini_empty_response", error: "La respuesta del proveedor está vacía." };
+  }
+  const { parsed, error: errorParse } = extractJsonDetallado(contenido);
+  if (!parsed) {
+    return { motivo: "json_invalido", reparable: true, parsed: null, error: errorParse ?? "JSON inválido." };
+  }
+  const validacion = validarYResolver(parsed, ejercicios);
+  if (validacion.routine && finishReason !== "length") {
+    return { routine: validacion.routine, parsed };
+  }
+  if (validacion.error) {
+    return {
+      motivo: validacion.tipo === "contenido" ? "rutina_incompleta" : "json_invalido",
+      reparable: validacion.tipo === "formato" || finishReason === "length",
+      parsed,
+      error: validacion.error,
+    };
+  }
+  return {
+    motivo: "json_invalido",
+    reparable: true,
+    parsed,
+    error: finishReason === "length" ? "La respuesta se truncó por el límite de tokens." : "La respuesta no cumple el formato esperado.",
+  };
+}
+
+/** Reparación mínima: solo el JSON defectuoso + el error concreto + reglas breves. */
+function instruccionesReparacion(errorValidacion: string): string {
+  return `Corregí SOLO el JSON del siguiente mensaje. No expliques nada, no repitas el catálogo ni el pedido original, no uses markdown.
+Error concreto de validación: ${errorValidacion}
+Reglas mínimas: devolvé un objeto con "nombreSugerido" (cadena) y "dias" (array). Cada día necesita "nombre", "diaSemana" y "ejercicios". Cada ejercicio necesita "ejercicioId". Conservá todos los datos válidos del JSON original y cambiá solo lo necesario; no inventes IDs nuevos.`;
+}
+
+function jsonParaReparar(contenido: string, parsed: any | null): string {
+  if (parsed !== null) {
+    try { return JSON.stringify(parsed).slice(0, 12000); } catch {}
+  }
+  return contenido.trim().slice(0, 12000);
 }
 
 // ─── Endpoint ───────────────────────────────────────────────
@@ -704,6 +871,8 @@ REGLAS DE ORO:
 7. MAPEO DE NOMBRES: Si pide un ejercicio por nombre, mapealo al más equivalente del catálogo (sinónimos: press banca/plano = press de pecho; dominadas/jalón = tirón vertical; sillón de cuádriceps = extensión de cuádriceps; peso muerto rumano = RDL; etc.). Si no hay equivalente, ponelo en "noEncontrados".
 8. PARÁMETROS: series/reps/descanso coherentes con el contexto. Por defecto: series 4, reps 10, descansoSegundos 90. Principiante: menos volumen/descanso moderado. Fuerza: menos reps, más descanso. Hipertrofia: 8-12 reps. Resistencia: más reps.
 9. diaSemana sin repetir (lunes..domingo). Máximo 7 días. Respetá los días pedidos.
+10. EL PROVEEDOR VALIDA UN ESQUEMA ESTRICTO: devolvé Solo el JSON, sin markdown ni texto extra, y no agregues claves fuera del esquema.
+11. AHORRO DE TOKENS: "noEncontrados" y "aclaraciones" son opcionales; omitilos si están vacíos. En cada ejercicio, "series", "reps", "descansoSegundos" y "notas" también son opcionales: incluilos SOLO si el coach pide valores distintos de 4 / 10 / 90 / "". NUNCA omitas "ejercicioId".
 
 FORMATO EXACTO DE SALIDA (solo este JSON):
 {
@@ -713,13 +882,12 @@ FORMATO EXACTO DE SALIDA (solo este JSON):
       "nombre": "nombre del día",
       "diaSemana": "lunes",
       "ejercicios": [
-        { "ejercicioId": "id_del_catalogo", "series": 4, "reps": 10, "descansoSegundos": 90, "notas": "" }
+        { "ejercicioId": "id_del_catalogo" }
       ]
     }
-  ],
-  "noEncontrados": [],
-  "aclaraciones": ""
+  ]
 }
+Los campos opcionales solo aparecen cuando aportan información; el servidor completa los omitidos con 4 / 10 / 90 / "".
 
 Ejemplo (pedido mezclado, días con músculos y con ejercicios específicos + cantidad):
 Pedido: "lunes espalda y bíceps; martes incluí 3 de pecho y press militar y elevaciones laterales; miércoles incluí sentadilla, prensa, sillón de cuádriceps y gemelos; jueves pecho y tríceps"
@@ -727,73 +895,79 @@ Respuesta:
 {
   "nombreSugerido": "Rutina 4 días",
   "dias": [
-    { "nombre": "Espalda y Bíceps", "diaSemana": "lunes", "ejercicios": [ {"ejercicioId":"<espalda_1>","series":4,"reps":10,"descansoSegundos":90,"notas":""}, {"ejercicioId":"<espalda_2>"}, {"ejercicioId":"<espalda_3>"}, {"ejercicioId":"<biceps_1>"}, {"ejercicioId":"<biceps_2>"}, {"ejercicioId":"<biceps_3>"} ] },
+    { "nombre": "Espalda y Bíceps", "diaSemana": "lunes", "ejercicios": [ {"ejercicioId":"<espalda_1>"}, {"ejercicioId":"<espalda_2>"}, {"ejercicioId":"<espalda_3>"}, {"ejercicioId":"<biceps_1>"}, {"ejercicioId":"<biceps_2>"}, {"ejercicioId":"<biceps_3>"} ] },
     { "nombre": "Pecho y Hombros", "diaSemana": "martes", "ejercicios": [ {"ejercicioId":"<pecho_1>"}, {"ejercicioId":"<pecho_2>"}, {"ejercicioId":"<pecho_3>"}, {"ejercicioId":"<press_militar>"}, {"ejercicioId":"<elevaciones_laterales>"} ] },
     { "nombre": "Piernas y Gemelos", "diaSemana": "miercoles", "ejercicios": [ {"ejercicioId":"<sentadilla>"}, {"ejercicioId":"<prensa>"}, {"ejercicioId":"<extension_cuadriceps>"}, {"ejercicioId":"<gemelo_1>"}, {"ejercicioId":"<gemelo_2>"}, {"ejercicioId":"<gemelo_3>"} ] },
     { "nombre": "Pecho y Tríceps", "diaSemana": "jueves", "ejercicios": [ {"ejercicioId":"<pecho_4_distinto>"}, {"ejercicioId":"<pecho_5_distinto>"}, {"ejercicioId":"<pecho_6_distinto>"}, {"ejercicioId":"<triceps_1>"}, {"ejercicioId":"<triceps_2>"}, {"ejercicioId":"<triceps_3>"} ] }
-  ],
-  "noEncontrados": [],
-  "aclaraciones": ""
+  ]
 }`;
 
     const user = `CATÁLOGO DE EJERCICIOS (id|nombre|grupo):\n${catalogText}\n\nPEDIDO DEL COACH:\n${prompt}`;
 
-    // Máximo 2 llamadas: principal + reparación. Siempre el mismo proveedor/modelo.
+    // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
+    const generacionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const mensajes = [{ role: "system", content: system }, { role: "user", content: user }];
     const llamadas: LlamadaIA[] = [];
-    let contenido = "";
     let motivoFallo = "";
+    let errorValidacion = "";
+    let reparar = false;
+    let contenidoOriginal = "";
+    let parsedOriginal: any = null;
+    let exitosa: LlamadaIA | null = null;
+    let routineFinal: RutinaResult | null = null;
+
     try {
-      const llamada = await callGemini(mensajes, true);
+      const llamada = await callGemini(mensajes, RESPONSE_FORMAT_RUTINA, "original");
       llamadas.push(llamada);
-      contenido = llamada.content;
-      if (!contenido.trim()) {
-        motivoFallo = "gemini_empty_response";
+      contenidoOriginal = llamada.content;
+      const evaluacion = evaluarRespuesta(llamada.content, ejercicios, llamada.finishReason);
+      parsedOriginal = evaluacion.parsed ?? null;
+      if (evaluacion.routine) {
+        exitosa = llamada;
+        routineFinal = evaluacion.routine;
       } else {
-        const parsedJson = extractJson(contenido);
-        if (parsedJson) {
-          const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
-          if (routine.dias.length > 0) {
-            await persistirLlamadas(usuario.id, llamadas, llamada, motivoFallo);
-            return NextResponse.json(routine);
-          }
-        }
-        motivoFallo = parsedJson ? "rutina_incompleta" : "json_invalido";
+        motivoFallo = evaluacion.motivo ?? "gemini_error";
+        errorValidacion = evaluacion.error ?? "";
+        reparar = Boolean(evaluacion.reparable);
       }
     } catch (e: any) {
       if (e?.detalle) llamadas.push(e.detalle);
       motivoFallo = e?.message ?? "gemini_error";
     }
 
-    // Reparación: una sola llamada extra, con el usage real de esa segunda llamada.
-    if (contenido.trim() && motivoFallo === "json_invalido") {
+    // Reparación única: solo el JSON defectuoso, el error concreto y reglas mínimas.
+    if (!exitosa && reparar && contenidoOriginal.trim()) {
       try {
         const reparada = await callGemini(
           [
-            { role: "system", content: "El siguiente texto debería ser un objeto JSON válido según el formato pedido. Devolvé EXCLUSIVAMENTE el JSON corregido y parseable, sin markdown ni texto extra. Si faltan días o ejercicios, completá razonablemente." },
-            { role: "user", content: contenido },
+            { role: "system", content: instruccionesReparacion(errorValidacion || "La respuesta no cumple el formato esperado.") },
+            { role: "user", content: jsonParaReparar(contenidoOriginal, parsedOriginal) },
           ],
-          true,
+          RESPONSE_FORMAT_RUTINA,
+          "reparacion",
         );
-        const reparadaConNota: LlamadaIA = { ...reparada, notas: "reparacion" };
-        llamadas.push(reparadaConNota);
-        const parsedJson = extractJson(reparada.content);
-        if (parsedJson) {
-          const routine = diversifyRoutine(resolveRoutine(parsedJson, ejercicios), ejercicios);
-          if (routine.dias.length > 0) {
-            await persistirLlamadas(usuario.id, llamadas, reparadaConNota, motivoFallo);
-            return NextResponse.json(routine);
-          }
+        llamadas.push(reparada);
+        const evaluacion = evaluarRespuesta(reparada.content, ejercicios, reparada.finishReason);
+        if (evaluacion.routine) {
+          exitosa = reparada;
+          routineFinal = evaluacion.routine;
+          motivoFallo = "";
+        } else {
+          motivoFallo = evaluacion.motivo ?? "gemini_error";
         }
-        motivoFallo = parsedJson ? "rutina_incompleta" : "json_invalido";
       } catch (e: any) {
         if (e?.detalle) llamadas.push(e.detalle);
         motivoFallo = e?.message ?? "gemini_error";
       }
     }
 
+    if (exitosa && routineFinal) {
+      await persistirLlamadas(usuario.id, generacionId, llamadas, exitosa, "");
+      return NextResponse.json(routineFinal);
+    }
+
     // Registramos el consumo real de TODAS las llamadas, aunque la generación haya fallado.
-    await persistirLlamadas(usuario.id, llamadas, null, motivoFallo);
+    await persistirLlamadas(usuario.id, generacionId, llamadas, null, motivoFallo || "gemini_error");
 
     // Fallback determinista: se conserva, pero NUNCA se contabiliza como IA exitosa.
     const det = diversifyRoutine(buildDeterministic(prompt, ejercicios), ejercicios);
@@ -810,12 +984,14 @@ Respuesta:
 }
 
 /** Persiste cada llamada real. Solo la que entregó la rutina se marca como exitosa. */
-async function persistirLlamadas(userId: string, llamadas: LlamadaIA[], exitosa: LlamadaIA | null, motivoFallo: string): Promise<void> {
+async function persistirLlamadas(userId: string, generacionId: string, llamadas: LlamadaIA[], exitosa: LlamadaIA | null, motivoFallo: string): Promise<void> {
   for (const llamada of llamadas) {
     const esExitosa = exitosa !== null && llamada === exitosa;
     const notas = [llamada.notas, llamada.finishReason ? `finish:${llamada.finishReason}` : ""].filter(Boolean).join(" · ");
     await guardarUso(userId, registrarUsoIA({
       userId,
+      generacionId,
+      tipo: llamada.tipo,
       modelo: llamada.modelo,
       usage: llamada.usage,
       estado: esExitosa ? "exitosa" : "fallida",
@@ -830,9 +1006,10 @@ async function persistirLlamadas(userId: string, llamadas: LlamadaIA[], exitosa:
 async function guardarUso(userId: string, uso: UsoIA): Promise<void> {
   try {
     console.info("[Gemini routine] uso", JSON.stringify({
-      userId: uso.userId, fecha: uso.fecha, modelo: uso.modelo, input: uso.inputTokens,
-      output: uso.outputTokens, total: uso.totalTokens, estado: uso.estado, motivo: uso.motivo,
-      requestId: uso.requestId, costoInputUsd: uso.costoInputUsd, costoOutputUsd: uso.costoOutputUsd,
+      userId: uso.userId, fecha: uso.fecha, generacionId: uso.generacionId, tipo: uso.tipo,
+      modelo: uso.modelo, input: uso.inputTokens, output: uso.outputTokens, total: uso.totalTokens,
+      estado: uso.estado, motivo: uso.motivo, requestId: uso.requestId,
+      costoInputUsd: uso.costoInputUsd, costoOutputUsd: uso.costoOutputUsd,
       costoTotalUsd: uso.costoTotalUsd, estimado: true,
     }));
     if (!SUPABASE_SERVICE_KEY) return;

@@ -17,6 +17,9 @@ export type UsoIA = {
   id: string;
   fecha: string;
   userId: string;
+  /** Identifica la generación lógica: original y reparación comparten el mismo id. */
+  generacionId?: string;
+  tipo?: "original" | "reparacion";
   modelo: string;
   inputTokens: number;
   outputTokens: number;
@@ -55,6 +58,8 @@ export function estimarCosto(modelo: string, inputTokens: number, outputTokens: 
 
 type DatosRegistro = {
   userId: string;
+  generacionId?: string;
+  tipo?: "original" | "reparacion";
   modelo: string;
   usage?: Record<string, number> | null;
   estado: "exitosa" | "fallida";
@@ -64,7 +69,7 @@ type DatosRegistro = {
 };
 
 /** Crea el registro de uso con tokens reales devueltos por Gemini. */
-export function registrarUsoIA({ userId, modelo, usage, estado, motivo, requestId, notas }: DatosRegistro): UsoIA {
+export function registrarUsoIA({ userId, generacionId, tipo, modelo, usage, estado, motivo, requestId, notas }: DatosRegistro): UsoIA {
   const inputTokens = Math.max(0, Number(usage?.input ?? usage?.prompt_tokens ?? 0) || 0);
   const outputTokens = Math.max(0, Number(usage?.output ?? usage?.completion_tokens ?? 0) || 0);
   const totalTokens = Math.max(0, Number(usage?.total ?? inputTokens + outputTokens) || 0);
@@ -73,6 +78,8 @@ export function registrarUsoIA({ userId, modelo, usage, estado, motivo, requestI
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     fecha: new Date().toISOString(),
     userId,
+    ...(generacionId ? { generacionId } : {}),
+    ...(tipo ? { tipo } : {}),
     modelo: normalizarModelo(modelo),
     inputTokens,
     outputTokens,
@@ -85,22 +92,30 @@ export function registrarUsoIA({ userId, modelo, usage, estado, motivo, requestI
   };
 }
 
-type TotalesIA = { generaciones: number; exitosas: number; fallidas: number; inputTokens: number; outputTokens: number; totalTokens: number; costoInputUsd: number; costoOutputUsd: number; costoTotalUsd: number };
+type TotalesIA = { generaciones: number; llamadas: number; exitosas: number; fallidas: number; inputTokens: number; outputTokens: number; totalTokens: number; costoInputUsd: number; costoOutputUsd: number; costoTotalUsd: number };
 
 export function juntaUsos(usos: UsoIA[]): { usos: UsoIA[]; totales: TotalesIA } {
+  const vistos = new Set<string>();
   const totales = usos.reduce(
-    (acc, u) => ({
-      generaciones: acc.generaciones + 1,
-      exitosas: acc.exitosas + (u.estado === "exitosa" ? 1 : 0),
-      fallidas: acc.fallidas + (u.estado === "fallida" ? 1 : 0),
-      inputTokens: acc.inputTokens + u.inputTokens,
-      outputTokens: acc.outputTokens + u.outputTokens,
-      totalTokens: acc.totalTokens + u.totalTokens,
-      costoInputUsd: usd(acc.costoInputUsd + u.costoInputUsd),
-      costoOutputUsd: usd(acc.costoOutputUsd + u.costoOutputUsd),
-      costoTotalUsd: usd(acc.costoTotalUsd + (u.costoTotalUsd ?? 0)),
-    }),
-    { generaciones: 0, exitosas: 0, fallidas: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costoInputUsd: 0, costoOutputUsd: 0, costoTotalUsd: 0 },
+    (acc, u) => {
+      // Las reparaciones se agrupan con su generación original para no contar dos intentos.
+      const clave = u.generacionId ?? u.id;
+      const nuevaGeneracion = !vistos.has(clave);
+      if (nuevaGeneracion) vistos.add(clave);
+      return {
+        generaciones: acc.generaciones + (nuevaGeneracion ? 1 : 0),
+        llamadas: acc.llamadas + 1,
+        exitosas: acc.exitosas + (u.estado === "exitosa" ? 1 : 0),
+        fallidas: acc.fallidas + (u.estado === "fallida" ? 1 : 0),
+        inputTokens: acc.inputTokens + u.inputTokens,
+        outputTokens: acc.outputTokens + u.outputTokens,
+        totalTokens: acc.totalTokens + u.totalTokens,
+        costoInputUsd: usd(acc.costoInputUsd + u.costoInputUsd),
+        costoOutputUsd: usd(acc.costoOutputUsd + u.costoOutputUsd),
+        costoTotalUsd: usd(acc.costoTotalUsd + (u.costoTotalUsd ?? 0)),
+      };
+    },
+    { generaciones: 0, llamadas: 0, exitosas: 0, fallidas: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costoInputUsd: 0, costoOutputUsd: 0, costoTotalUsd: 0 },
   );
   return { usos: usos.slice(0, LIMITE_REGISTROS), totales };
 }

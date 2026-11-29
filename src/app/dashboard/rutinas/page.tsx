@@ -933,8 +933,8 @@ export default function RutinasPage() {
                 ) : consumoIA?.totales ? (
                   <div className="mt-2 space-y-1">
                     <p>
-                      {consumoIA.totales.generaciones} generaciones · {consumoIA.totales.exitosas} exitosas ·{" "}
-                      {consumoIA.totales.fallidas} fallidas
+                      {consumoIA.totales.generaciones} generaciones · {consumoIA.totales.llamadas ?? (consumoIA.usos ?? []).length} llamadas ·{" "}
+                      {consumoIA.totales.exitosas} exitosas · {consumoIA.totales.fallidas} fallidas
                     </p>
                     <p>
                       Tokens: {consumoIA.totales.inputTokens} entrada / {consumoIA.totales.outputTokens} salida /{" "}
@@ -947,7 +947,7 @@ export default function RutinasPage() {
                     </p>
                     {(consumoIA.usos ?? []).map((u: any) => (
                       <p key={u.id} className="text-white/30">
-                        {new Date(u.fecha).toLocaleString()} · {u.modelo} · {u.inputTokens}/{u.outputTokens} tokens ·{" "}
+                        {new Date(u.fecha).toLocaleString()} · {u.modelo} · {u.tipo ?? "llamada"} · {u.inputTokens}/{u.outputTokens} tokens ·{" "}
                         {u.estado === "exitosa" ? "OK" : `fallida (${u.motivo ?? "error"})`} · ${Number(u.costoTotalUsd).toFixed(6)}
                       </p>
                     ))}
