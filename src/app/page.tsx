@@ -2,7 +2,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode } from "react";
 import Link from "next/link";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
-import { formatearPrecio } from "@/lib/experimental";
+import { formatearPrecio, IA_ADDON_PRECIO, IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -280,7 +280,7 @@ const coachShots = [
   { src: "/images/landing/coach-routine-builder.webp", title: "Creador de rutinas", desc: "Armá entrenamientos con ejercicios, series, repeticiones y descansos en segundos.", ratio: 1.59 },
   { src: "/images/landing/coach-nutrition-builder.webp", title: "Plan nutricional", desc: "Diseñá planes de comidas por día ajustados al objetivo de cada alumno.", ratio: 1.50 },
   { src: "/images/landing/coach-networks.webp", title: "Redes de entrenamiento", desc: "Organizá alumnos presenciales y online en grupos. Todo desde un mismo lugar.", ratio: 2.48 },
-  { src: "/images/landing/coach-ai.webp", title: "Asistente IA", desc: "Ideas de ejercicios, planificación y respuestas al instante. Tu copiloto personal.", ratio: 1.08 },
+  { src: "/images/landing/coach-ai.webp", title: "Asistente IA", desc: "Generá rutinas con IA como adicional opcional. Tu copiloto para planificar más rápido.", ratio: 1.08 },
 ];
 
 const studentShots = [
@@ -497,7 +497,7 @@ export default function LandingPage() {
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Todas las funciones disponibles</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Rutinas</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Planes alimenticios</span>
-                  <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Viking IA</span>
+                  <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Viking IA opcional</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Seguimiento del progreso</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Redes de entrenamiento</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Gestión de alumnos</span>
@@ -521,7 +521,7 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Viking IA"], cta: "Elegir Viking" },
+              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Viking IA opcional"], cta: "Elegir Viking" },
               { name: "Viking Marca", price: 24999, desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.", period: "/mes", badge: "Más popular", popular: true, features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"], cta: "Elegir Viking Marca" },
               { name: "Viking Marca + Página web", price: 34999, desc: "Todo lo de Viking Marca, más tu página web profesional.", period: "/mes", badge: null, popular: false, features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"], cta: "Elegir Viking Marca + Página web" },
             ].map((plan, i) => (
@@ -573,6 +573,14 @@ export default function LandingPage() {
               </FadeIn>
             ))}
           </div>
+
+          <FadeIn delay={120} className="mt-6 text-center">
+            <p className="text-xs text-white/40 max-w-2xl mx-auto leading-relaxed">
+              <span className="text-accent font-semibold">Viking IA</span> es un adicional opcional de $
+              {formatearPrecio(IA_ADDON_PRECIO)}/mes: {IA_GENERACIONES_POR_PERIODO} generaciones de rutinas por período,
+              sumadas al precio de tu plan y cobradas en el mismo pago.
+            </p>
+          </FadeIn>
 
           <FadeIn delay={200} className="mt-16 text-center">
             <div className="flex items-center justify-center gap-2 mb-3">

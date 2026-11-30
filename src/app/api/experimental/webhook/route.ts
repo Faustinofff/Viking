@@ -221,6 +221,23 @@ export async function POST(req: Request) {
     .eq("subscription_id", preapprovalId)
     .maybeSingle();
 
+  // Evento viejo de una suscripción que ya fue reemplazada (cambio de plan o
+  // de adicional): no debe pisar la configuración actual ni los créditos.
+  const userIdEvento = userIdDesdeRef(mp.external_reference) ?? previa?.user_id ?? null;
+  if (userIdEvento) {
+    const { data: actual } = await client
+      .from(TABLA_SUSCRIPCIONES)
+      .select("subscription_id")
+      .eq("user_id", userIdEvento)
+      .maybeSingle();
+    if (actual?.subscription_id && actual.subscription_id !== preapprovalId) {
+      return NextResponse.json(
+        { ok: true, ignored: "suscripcion_no_actual", subscription_id: preapprovalId },
+        { headers: noStore() }
+      );
+    }
+  }
+
   const aplicado = await upsertDesdePreapproval(client, mp, {
     subscriptionId: preapprovalId,
     userId: previa?.user_id ?? null,

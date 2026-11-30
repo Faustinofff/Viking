@@ -1,0 +1,292 @@
+/**
+ * Acceso y créditos del adicional "Viking IA — Rutinas".
+ *
+ * TODO el estado vive en tablas server-only (`ai_routine_*`) y se modifica con
+ * funciones RPC atómicas en Postgres. Nunca se autoriza IA leyendo
+ * `profiles.avatar_url` ni datos enviados por el navegador.
+ *
+ * Requiere aplicar `docs/migration-ia-rutinas-addon.sql` en Supabase.
+ */
+
+import crypto from "crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { IA_GENERACIONES_POR_PERIODO } from "./experimental";
+
+export interface EstadoIARutinas {
+  acceso: boolean;
+  configurado?: boolean;
+  fuente?: string;
+  motivo?: string;
+  total?: number;
+  usadas?: number;
+  reservadas?: number;
+  disponibles?: number;
+  periodo_inicio?: string | null;
+  periodo_fin?: string | null;
+  renovacion?: string | null;
+}
+
+/** El RPC no existe: falta aplicar la migración en Supabase. */
+export class FuncionIAMissingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FuncionIAMissingError";
+  }
+}
+
+export function esErrorFuncionFaltante(err: unknown): boolean {
+  const e = err as any;
+  const codigo = String(e?.code ?? "");
+  const mensaje = String(e?.message ?? e ?? "").toLowerCase();
+  return (
+    err instanceof FuncionIAMissingError ||
+    codigo === "PGRST202" ||
+    mensaje.includes("could not find the function") ||
+    mensaje.includes("does not exist") ||
+    mensaje.includes("no existe la función")
+  );
+}
+
+function normalizar(data: any): EstadoIARutinas {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return { acceso: false, motivo: "sin_respuesta" };
+  }
+  return data as EstadoIARutinas;
+}
+
+async function rpc(client: SupabaseClient, fn: string, args: Record<string, unknown>): Promise<any> {
+  const { data, error } = await client.rpc(fn, args);
+  if (error) {
+    const codigo = String((error as any)?.code ?? "");
+    const mensaje = String(error.message ?? "").toLowerCase();
+    if (
+      codigo === "PGRST202" ||
+      mensaje.includes("could not find the function") ||
+      mensaje.includes("does not exist")
+    ) {
+      throw new FuncionIAMissingError(error.message);
+    }
+    throw error;
+  }
+  return data;
+}
+
+/** Estado actual: acceso, créditos usados/disponibles y fecha de renovación. */
+export async function estadoIARutinas(
+  client: SupabaseClient,
+  userId: string
+): Promise<EstadoIARutinas> {
+  return normalizar(await rpc(client, "ai_routine_estado", { p_user: userId }));
+}
+
+/**
+ * Acceso legacy de prueba (allowlist por email). Si el coach todavía no tiene
+ * fila de créditos, o su período venció, se le crea un período manual de 30 días.
+ * Si ya tiene un período vigente (por ejemplo, de una suscripción paga), no lo toca.
+ */
+export async function asegurarAccesoLegacyIA(
+  client: SupabaseClient,
+  userId: string
+): Promise<EstadoIARutinas> {
+  return normalizar(
+    await rpc(client, "ai_routine_legacy", {
+      p_user: userId,
+      p_total: IA_GENERACIONES_POR_PERIODO,
+    })
+  );
+}
+
+export interface ReservaIA {
+  ok: boolean;
+  reservaId: string;
+  motivo?: string;
+  estado: EstadoIARutinas;
+}
+
+/** Reserva atómica de UNA generación antes de llamar al proveedor de IA. */
+export async function reservarIARutinas(
+  client: SupabaseClient,
+  userId: string,
+  generacionId: string
+): Promise<ReservaIA> {
+  const reservaId = crypto.randomUUID();
+  const data = await rpc(client, "ai_routine_reservar", {
+    p_user: userId,
+    p_reserva: reservaId,
+    p_generacion: generacionId,
+  });
+  const d = (data ?? {}) as any;
+  const ok = d.ok === true;
+  const motivo = typeof d.motivo === "string" ? d.motivo : undefined;
+  // Sin créditos NO es lo mismo que sin acceso: el coach conserva el adicional
+  // y la UI debe mostrar 20/20 con el mensaje de renovación.
+  const acceso = ok || motivo === "sin_creditos";
+  return {
+    ok,
+    reservaId,
+    motivo,
+    estado: {
+      acceso,
+      motivo,
+      fuente: d.fuente,
+      total: typeof d.total === "number" ? d.total : undefined,
+      usadas: typeof d.usadas === "number" ? d.usadas : undefined,
+      reservadas: typeof d.reservadas === "number" ? d.reservadas : undefined,
+      disponibles:
+        typeof d.total === "number" && typeof d.usadas === "number"
+          ? Math.max(d.total - d.usadas - (typeof d.reservadas === "number" ? d.reservadas : 0), 0)
+          : undefined,
+      periodo_fin: d.periodo_fin ?? null,
+      renovacion: d.periodo_fin ?? null,
+    },
+  };
+}
+
+/** La generación terminó bien: convierte la reserva en consumo definitivo. */
+export async function consumirIARutinas(
+  client: SupabaseClient,
+  userId: string,
+  reservaId: string
+): Promise<EstadoIARutinas | null> {
+  try {
+    const data = await rpc(client, "ai_routine_consumir", {
+      p_user: userId,
+      p_reserva: reservaId,
+    });
+    const d = (data ?? {}) as any;
+    if (d.ok !== true) return null;
+    return {
+      acceso: true,
+      fuente: d.fuente,
+      total: typeof d.total === "number" ? d.total : undefined,
+      usadas: typeof d.usadas === "number" ? d.usadas : undefined,
+      disponibles:
+        typeof d.total === "number" && typeof d.usadas === "number"
+          ? Math.max(d.total - d.usadas, 0)
+          : undefined,
+      periodo_fin: d.periodo_fin ?? null,
+      renovacion: d.periodo_fin ?? null,
+    };
+  } catch (e) {
+    console.warn("[IA rutinas] no se pudo consumir la reserva", String((e as any)?.message ?? e));
+    return null;
+  }
+}
+
+/** La generación falló: libera la reserva para que no consuma crédito. */
+export async function liberarIARutinas(
+  client: SupabaseClient,
+  userId: string,
+  reservaId: string
+): Promise<void> {
+  try {
+    await rpc(client, "ai_routine_liberar", { p_user: userId, p_reserva: reservaId });
+  } catch (e) {
+    console.warn("[IA rutinas] no se pudo liberar la reserva", String((e as any)?.message ?? e));
+  }
+}
+
+export interface RenovacionIA {
+  ok: boolean;
+  renovado?: boolean;
+  estado?: EstadoIARutinas;
+}
+
+/**
+ * Renueva el período de créditos de forma idempotente. Solo debe llamarse
+ * cuando Mercado Pago confirmó un pago (o cuando el admin habilita a mano).
+ * Si el nuevo `periodoFin` no supera al actual, NO reinicia el consumo.
+ */
+export async function renovarIARutinas(
+  client: SupabaseClient,
+  args: {
+    userId: string;
+    fuente: "suscripcion" | "manual" | "legacy";
+    periodoInicio: string;
+    periodoFin: string;
+    total?: number;
+  }
+): Promise<RenovacionIA> {
+  try {
+    const data = await rpc(client, "ai_routine_renovar", {
+      p_user: args.userId,
+      p_fuente: args.fuente,
+      p_periodo_inicio: args.periodoInicio,
+      p_periodo_fin: args.periodoFin,
+      p_total: args.total ?? IA_GENERACIONES_POR_PERIODO,
+    });
+    const d = (data ?? {}) as any;
+    return {
+      ok: d.ok === true,
+      renovado: d.renovado === true,
+      estado: {
+        acceso: d.ok === true,
+        fuente: args.fuente,
+        total: typeof d.total === "number" ? d.total : args.total ?? IA_GENERACIONES_POR_PERIODO,
+        usadas: typeof d.usadas === "number" ? d.usadas : undefined,
+        disponibles:
+          typeof d.total === "number" && typeof d.usadas === "number"
+            ? Math.max(d.total - d.usadas, 0)
+            : undefined,
+        periodo_fin: d.periodo_fin ?? args.periodoFin,
+        renovacion: d.periodo_fin ?? args.periodoFin,
+      },
+    };
+  } catch (e) {
+    console.warn("[IA rutinas] no se pudo renovar", String((e as any)?.message ?? e));
+    return { ok: false };
+  }
+}
+
+/** Desactiva el acceso SOLO si provenía de una suscripción (no toca permisos manuales). */
+export async function desactivarIARutinasDeSuscripcion(
+  client: SupabaseClient,
+  userId: string
+): Promise<void> {
+  try {
+    await rpc(client, "ai_routine_desactivar_suscripcion", { p_user: userId });
+  } catch (e) {
+    console.warn("[IA rutinas] no se pudo desactivar el acceso de suscripción", String((e as any)?.message ?? e));
+  }
+}
+
+/** Habilita a mano el adicional por N días (panel admin). */
+export async function otorgarIARutinasManual(
+  client: SupabaseClient,
+  args: { userId: string; dias?: number; total?: number; notas?: string | null }
+): Promise<EstadoIARutinas> {
+  const dias = Math.min(Math.max(Math.round(Number(args.dias) || 30), 1), 365);
+  const ahora = new Date();
+  const fin = new Date(ahora.getTime() + dias * 24 * 60 * 60 * 1000);
+  await renovarIARutinas(client, {
+    userId: args.userId,
+    fuente: "manual",
+    periodoInicio: ahora.toISOString(),
+    periodoFin: fin.toISOString(),
+    total: args.total ?? IA_GENERACIONES_POR_PERIODO,
+  });
+
+  // `notas` es informativo para el admin; no participa de la autorización.
+  try {
+    await client
+      .from("ai_routine_access")
+      .update({ activo: true, notas: args.notas ?? null, updated_at: ahora.toISOString() })
+      .eq("user_id", args.userId);
+  } catch {
+    // La tabla puede no existir todavía si falta la migración.
+  }
+
+  return estadoIARutinas(client, args.userId);
+}
+
+/** Quita el acceso (panel admin). No borra el historial de consumo. */
+export async function desactivarIARutinasManual(
+  client: SupabaseClient,
+  userId: string
+): Promise<void> {
+  try {
+    await rpc(client, "ai_routine_desactivar", { p_user: userId });
+  } catch (e) {
+    console.warn("[IA rutinas] no se pudo desactivar el acceso", String((e as any)?.message ?? e));
+  }
+}

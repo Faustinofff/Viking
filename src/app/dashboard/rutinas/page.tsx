@@ -7,7 +7,22 @@ import { useConfirmToast } from "@/components/toast";
 import { useCoachOnboarding } from "@/components/coach-onboarding";
 import { getCurrentWeekIndex, ejercicioWeekValue, updateWorkoutPlan, esCoachGratuito } from "@/lib/data";
 import { supabase } from "@/lib/supabase";
-import { correoHabilitadoParaIA } from "@/lib/ai-access";
+import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
+
+interface EstadoIACliente {
+  acceso: boolean;
+  configurado?: boolean;
+  legado?: boolean;
+  motivo?: string;
+  total?: number;
+  usadas?: number;
+  reservadas?: number;
+  disponibles?: number;
+  periodo_fin?: string | null;
+  renovacion?: string | null;
+  generaciones_por_periodo?: number;
+  consumo?: any;
+}
 
 const DIAS_SEMANA: { value: WeekDay; label: string }[] = [
   { value: "lunes", label: "Lunes" },
@@ -286,9 +301,8 @@ export default function RutinasPage() {
     }
   };
 
-  const esCuentaPruebaCoach = usuarioActual?.rol === "coach" && correoHabilitadoParaIA(usuarioActual?.email);
-
-  const [consumoIA, setConsumoIA] = useState<any>(null);
+  const esCoach = usuarioActual?.rol === "coach";
+  const [iaEstado, setIaEstado] = useState<EstadoIACliente | null>(null);
   const [consumoError, setConsumoError] = useState("");
 
   const tokenSupabase = async () => {
@@ -296,23 +310,42 @@ export default function RutinasPage() {
     return session?.access_token ?? "";
   };
 
-  useEffect(() => {
-    if (!esCuentaPruebaCoach) return;
-    (async () => {
-      try {
-        const token = await tokenSupabase();
-        if (!token) return;
-        const res = await fetch("/api/routines/generate/usage", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        if (res.ok) setConsumoIA(await res.json());
-        else setConsumoError("No se pudo consultar el consumo.");
-      } catch {
+  const cargarUsoIA = useCallback(async () => {
+    if (!usuarioActual?.id) return;
+    try {
+      const token = await tokenSupabase();
+      if (!token) return;
+      const res = await fetch("/api/routines/generate/usage", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        setIaEstado(await res.json());
+        setConsumoError("");
+      } else {
         setConsumoError("No se pudo consultar el consumo.");
       }
-    })();
-  }, [esCuentaPruebaCoach]);
+    } catch {
+      setConsumoError("No se pudo consultar el consumo.");
+    }
+  }, [usuarioActual?.id]);
+
+  useEffect(() => {
+    if (!esCoach) {
+      setIaEstado(null);
+      return;
+    }
+    void cargarUsoIA();
+  }, [esCoach, cargarUsoIA]);
+
+  const iaAcceso = iaEstado?.acceso === true;
+  const iaTotal = iaEstado?.total ?? iaEstado?.generaciones_por_periodo ?? IA_GENERACIONES_POR_PERIODO;
+  const iaUsadas = Math.max(0, Number(iaEstado?.usadas ?? 0));
+  const iaDisponibles = Math.max(0, Number(iaEstado?.disponibles ?? iaTotal - iaUsadas));
+  const iaRenovacion = iaEstado?.renovacion ?? iaEstado?.periodo_fin ?? null;
+  const iaSinCreditos = iaAcceso && iaDisponibles <= 0;
+  const iaPct = iaTotal > 0 ? Math.min(Math.round((iaUsadas / iaTotal) * 100), 100) : 0;
+  const fechaRenovacion = iaRenovacion ? new Date(iaRenovacion).toLocaleDateString("es-AR") : null;
 
   const generarConIA = async () => {
     if (!aiPrompt.trim() || aiLoading) return;
@@ -332,6 +365,9 @@ export default function RutinasPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (data?.iaCreditos) {
+          setIaEstado((prev) => ({ ...(prev ?? { acceso: false }), ...data.iaCreditos }));
+        }
         setAiError(data.error || "No se pudo generar la rutina.");
         if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) {
           setAiInfo(`No encontrados: ${data.noEncontrados.join(", ")}`);
@@ -389,10 +425,11 @@ export default function RutinasPage() {
         setShowAi(false);
       }
       try {
-        const resConsumo = await fetch("/api/routines/generate/usage", {
-          headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
-        });
-        if (resConsumo.ok) setConsumoIA(await resConsumo.json());
+        if (data?.iaCreditos) {
+          setIaEstado((prev) => ({ ...(prev ?? { acceso: true }), ...data.iaCreditos }));
+        } else {
+          await cargarUsoIA();
+        }
       } catch {
         // El consumo también queda en los logs del servidor.
       }
@@ -869,18 +906,58 @@ export default function RutinasPage() {
               </div>
             )}
 
-            {esCuentaPruebaCoach && (
+            {esCoach && iaEstado && !iaAcceso && (
+              <div className="mb-6 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white/80">✨ Rutinas con Viking IA</p>
+                  <p className="text-[11px] text-white/40 mt-0.5">
+                    Sumá {IA_GENERACIONES_POR_PERIODO} generaciones por período como adicional opcional.
+                  </p>
+                </div>
+                <Link href="/dashboard/planes-premium" className="btn-secondary text-xs shrink-0 text-center">
+                  Sumar Viking IA
+                </Link>
+              </div>
+            )}
+
+            {esCoach && iaEstado && iaAcceso && (
               <div className="mb-6 glass rounded-xl border border-accent/20 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white/80">✨ Crear rutina con IA</h3>
                     <p className="text-[11px] text-white/40 mt-0.5">Decí qué querés en lenguaje natural y se arma con tus ejercicios cargados.</p>
                   </div>
-                  <button type="button" onClick={() => setShowAi((v) => !v)} className="btn-ghost text-xs shrink-0">
+                  <button type="button" onClick={() => setShowAi((v) => !v)} className="btn-ghost text-xs shrink-0" disabled={iaSinCreditos}>
                     {showAi ? "Ocultar" : "Abrir"}
                   </button>
                 </div>
-                {showAi && (
+
+                <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-white/60 font-medium">
+                      {iaUsadas} de {iaTotal} generaciones usadas
+                    </span>
+                    <span className={iaSinCreditos ? "text-red-400" : "text-accent"}>
+                      {iaDisponibles} disponible{iaDisponibles === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${iaSinCreditos ? "bg-red-400" : "bg-accent"}`}
+                      style={{ width: `${iaPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-white/35">
+                    {iaSinCreditos
+                      ? `Usaste las ${iaTotal} generaciones de este período. Se renuevan con tu próximo pago confirmado.`
+                      : fechaRenovacion
+                        ? `Se renuevan el ${fechaRenovacion} con tu próximo pago.`
+                        : "Los créditos se renuevan con tu próximo pago confirmado."}
+                    {iaEstado.legado ? " · Acceso de prueba" : ""}
+                  </p>
+                </div>
+
+                {showAi && !iaSinCreditos && (
                   <div className="space-y-2">
                     <div className="relative">
                       <textarea
@@ -925,27 +1002,27 @@ export default function RutinasPage() {
               </div>
             )}
 
-            {esCuentaPruebaCoach && (
+            {esCoach && iaEstado?.consumo?.totales && (
               <details className="mb-6 glass rounded-lg border border-white/[0.06] px-4 py-2 text-[11px] text-white/40">
                 <summary className="cursor-pointer select-none">Consumo de IA (estimado)</summary>
                 {consumoError ? (
                   <p className="mt-2 text-red-400">{consumoError}</p>
-                ) : consumoIA?.totales ? (
+                ) : (
                   <div className="mt-2 space-y-1">
                     <p>
-                      {consumoIA.totales.generaciones} generaciones · {consumoIA.totales.llamadas ?? (consumoIA.usos ?? []).length} llamadas ·{" "}
-                      {consumoIA.totales.exitosas} exitosas · {consumoIA.totales.fallidas} fallidas
+                      {iaEstado.consumo.totales.generaciones} generaciones · {iaEstado.consumo.totales.llamadas ?? (iaEstado.consumo.usos ?? []).length} llamadas ·{" "}
+                      {iaEstado.consumo.totales.exitosas} exitosas · {iaEstado.consumo.totales.fallidas} fallidas
                     </p>
                     <p>
-                      Tokens: {consumoIA.totales.inputTokens} entrada / {consumoIA.totales.outputTokens} salida /{" "}
-                      {consumoIA.totales.totalTokens} total
+                      Tokens: {iaEstado.consumo.totales.inputTokens} entrada / {iaEstado.consumo.totales.outputTokens} salida /{" "}
+                      {iaEstado.consumo.totales.totalTokens} total
                     </p>
                     <p>
-                      USD estimado: {Number(consumoIA.totales.costoInputUsd).toFixed(6)} entrada +{" "}
-                      {Number(consumoIA.totales.costoOutputUsd).toFixed(6)} salida ={" "}
-                      <span className="text-white/70">${Number(consumoIA.totales.costoTotalUsd).toFixed(6)}</span>
+                      USD estimado: {Number(iaEstado.consumo.totales.costoInputUsd).toFixed(6)} entrada +{" "}
+                      {Number(iaEstado.consumo.totales.costoOutputUsd).toFixed(6)} salida ={" "}
+                      <span className="text-white/70">${Number(iaEstado.consumo.totales.costoTotalUsd).toFixed(6)}</span>
                     </p>
-                    {(consumoIA.usos ?? []).map((u: any) => (
+                    {(iaEstado.consumo.usos ?? []).map((u: any) => (
                       <p key={u.id} className="text-white/30">
                         {new Date(u.fecha).toLocaleString()} · {u.modelo} · {u.tipo ?? "llamada"} · {u.inputTokens}/{u.outputTokens} tokens ·{" "}
                         {u.estado === "exitosa" ? "OK" : `fallida (${u.motivo ?? "error"})`} · ${Number(u.costoTotalUsd).toFixed(6)}
@@ -953,8 +1030,6 @@ export default function RutinasPage() {
                     ))}
                     <p className="text-white/25">Estimación por tarifas publicadas; no es el importe facturado por Google.</p>
                   </div>
-                ) : (
-                  <p className="mt-2">Sin generaciones registradas todavía.</p>
                 )}
               </details>
             )}

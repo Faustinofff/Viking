@@ -12,12 +12,20 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import {
   EXPERIMENTAL_CURRENCY,
+  IA_ADDON_PRECIO,
+  IA_GENERACIONES_POR_PERIODO,
   esCambioProgramadoPorRef,
+  incluyeIADesdeRef,
+  montoMensual,
   planIdDesdeRef,
   planSuscripcionPorId,
   refSuscripcion,
   userIdDesdeRef,
 } from "./experimental";
+import {
+  desactivarIARutinasDeSuscripcion,
+  renovarIARutinas,
+} from "./ai-routines-server";
 
 // ─────────────────────────── Feature flag + gate ───────────────────────────
 
@@ -109,22 +117,31 @@ export async function crearPreapproval(args: {
   /** URL de retorno tras pagar. Por defecto, la página de suscripción del coach.
    *  El plan de alumnos vuelve a la sección "Escanear mi comida". */
   backUrl?: string | null;
+  /** Suma el adicional de rutinas con IA al importe mensual. */
+  incluyeIA?: boolean;
+  /** Marca el external_reference como cambio de plan programado (`:prog`). */
+  programado?: boolean;
 }): Promise<{ ok: true; init_point: string; id: string } | { ok: false; error: string; status: number }> {
   const token = mpAccessToken();
   if (!token) return { ok: false, error: "MP_ACCESS_TOKEN no configurado", status: 500 };
   const base = args.origin.replace(/\/+$/, "");
+  const incluyeIA = args.incluyeIA === true;
+  const monto = args.plan.precioCobro + (incluyeIA ? IA_ADDON_PRECIO : 0);
   const autoRecurring: Record<string, unknown> = {
     frequency: 1,
     frequency_type: "months",
-    transaction_amount: args.plan.precioCobro,
+    transaction_amount: monto,
     currency_id: EXPERIMENTAL_CURRENCY,
   };
   // Inicio programado (cambio de plan): el cobro del plan nuevo recién arranca
   // cuando termina el período ya pagado del plan actual.
   if (args.startDate) autoRecurring.start_date = args.startDate;
   const body = {
-    reason: `Viking ${args.plan.nombre} — ${args.plan.precioCobro.toLocaleString("es-AR")} ARS/mes`,
-    external_reference: refSuscripcion(args.userId, args.plan.id),
+    reason: `Viking ${args.plan.nombre}${incluyeIA ? " + IA" : ""} — ${monto.toLocaleString("es-AR")} ARS/mes`,
+    external_reference: refSuscripcion(args.userId, args.plan.id, {
+      programado: args.programado === true,
+      incluyeIA,
+    }),
     payer_email: args.email,
     back_url: args.backUrl ?? `${base}/experimental/subscription?estado=ok`,
     notification_url: `${base}/api/experimental/webhook`,
@@ -285,6 +302,7 @@ export async function activarPremiumDesdeSuscripcion(
   }
 
   const plan = planSuscripcionPorId(planIdDesdePreapproval(mp)) ?? planSuscripcionPorId("viking_marca_web")!;
+  const incluyeIA = incluyeIADesdeRef(mp?.external_reference);
 
   const { data: profile } = await client.from("profiles").select("avatar_url").eq("id", userId).maybeSingle();
   let blob: Record<string, any> = {};
@@ -308,7 +326,8 @@ export async function activarPremiumDesdeSuscripcion(
     planId: plan.id,
     planName: plan.nombre,
     planDurationDays: 30,
-    planPrice: plan.precioMuestra,
+    planPrice: plan.precioMuestra + (incluyeIA ? IA_ADDON_PRECIO : 0),
+    incluyeIA,
     premiumExpiresAt: new Date(vencimiento).toISOString(),
     paymentStatus: "approved",
     paymentDate: now,
@@ -316,6 +335,24 @@ export async function activarPremiumDesdeSuscripcion(
 
   const { error } = await client.from("profiles").update({ avatar_url: JSON.stringify(blob) }).eq("id", userId);
   if (error) return { ok: false, motivo: error.message };
+
+  // Adicional de IA: el período de créditos solo se renueva con este pago ya
+  // confirmado. La RPC es idempotente: si el fin de período no avanzó, no
+  // reinicia el consumo (webhooks/eventos duplicados).
+  if (incluyeIA) {
+    await renovarIARutinas(client, {
+      userId,
+      fuente: "suscripcion",
+      periodoInicio: String(mp?.current_period_start ?? "") || now,
+      periodoFin: blob.premium.premiumExpiresAt,
+      total: IA_GENERACIONES_POR_PERIODO,
+    });
+  } else {
+    // Renovó un plan SIN IA: se retira el acceso si venía de la suscripción.
+    // Un permiso manual del admin no se toca.
+    await desactivarIARutinasDeSuscripcion(client, userId);
+  }
+
   return { ok: true, premiumExpiresAt: blob.premium.premiumExpiresAt };
 }
 
@@ -355,14 +392,15 @@ export async function upsertDesdePreapproval(
     .maybeSingle();
   if (!profile?.id) return { ok: false, motivo: "no se encontró el perfil de Viking" };
 
-  const plan = planSuscripcionPorId(planIdDesdeRef(externalRef)) ?? planSuscripcionPorId("viking_marca_web")!;
+  const planBase = planSuscripcionPorId(planIdDesdeRef(externalRef)) ?? planSuscripcionPorId("viking_marca_web")!;
+  const incluyeIA = incluyeIADesdeRef(externalRef);
 
   const row = {
     user_id: userId,
     subscription_id: subscriptionId || null,
     payer_email: mp?.payer?.email ?? profile?.email ?? null,
-    plan_name: plan.nombre,
-    amount: plan.precioCobro,
+    plan_name: incluyeIA ? `${planBase.nombre} + IA` : planBase.nombre,
+    amount: montoMensual(planBase, incluyeIA),
     currency: EXPERIMENTAL_CURRENCY,
     status: String(mp?.status ?? "pending"),
     current_period_start: mp?.current_period_start ?? null,

@@ -13,6 +13,18 @@ export const SUSCRIPCION_REF_PREFIX = "exp:";
 /** El módulo está habilitado para todos los clientes logueados. */
 export const SUSCRIPCION_VISIBLE = process.env.NEXT_PUBLIC_RECURRING_SUBSCRIPTIONS_ENABLED === "true";
 
+// ─────────────────────────── Adicional Viking IA ───────────────────────────
+
+/** Precio del adicional de generación de rutinas con IA (ARS por período). */
+export const IA_ADDON_PRECIO = 10000;
+
+/** Generaciones EXITOSAS incluidas por período. La reparación de JSON no consume otra. */
+export const IA_GENERACIONES_POR_PERIODO = 20;
+
+export const IA_ADDON_NOMBRE = "Viking IA";
+
+export const IA_ADDON_DESCRIPCION = `Generá rutinas con IA: ${IA_GENERACIONES_POR_PERIODO} generaciones por período.`;
+
 export interface PlanSuscripcion {
   id: string;
   nombre: string;
@@ -65,15 +77,56 @@ export function planSuscripcionPorId(id?: string | null): PlanSuscripcion | unde
   return PLANES_SUSCRIPCION.find((p) => p.id === key) ?? (PLAN_ALUMNO_IA.id === key ? PLAN_ALUMNO_IA : undefined);
 }
 
+/** Lo que se cobra en Mercado Pago por mes, sumando el adicional de IA si está activo. */
+export function montoMensual(plan: PlanSuscripcion, incluyeIA = false): number {
+  return plan.precioCobro + (incluyeIA ? IA_ADDON_PRECIO : 0);
+}
+
+/** Lo que se muestra en la app, sumando el adicional de IA si está activo. */
+export function precioMuestraMensual(plan: PlanSuscripcion, incluyeIA = false): number {
+  return plan.precioMuestra + (incluyeIA ? IA_ADDON_PRECIO : 0);
+}
+
 /** Formatea el precio de muestra: 16999 → "16.999". */
 export function formatearPrecio(precio: number): string {
   return precio.toLocaleString("es-AR");
 }
 
-/** external_reference de la suscripción: exp:<viking_user_id>:<planId>.
- *  Con `programado` se agrega el sufijo `:prog` → cambio de plan con inicio futuro. */
-export function refSuscripcion(userId: string, planId: string, programado = false): string {
-  return `${SUSCRIPCION_REF_PREFIX}${userId}:${planId}${programado ? ":prog" : ""}`;
+export interface OpcionesRefSuscripcion {
+  /** Cambio de plan con inicio futuro (sin cobro hoy). */
+  programado?: boolean;
+  /** El plan incluye el adicional de rutinas con IA. */
+  incluyeIA?: boolean;
+}
+
+/**
+ * external_reference de la suscripción:
+ *   exp:<viking_user_id>:<planId>[:ia][:prog]
+ *
+ * Se mantiene el formato viejo `exp:<userId>:<planId>[:prog]` para las filas
+ * existentes. El tercer argumento acepta un booleano (compatibilidad) o un objeto.
+ * `:ia` siempre va antes de `:prog` para que `esCambioProgramadoPorRef()` siga
+ * funcionando con `endsWith(":prog")`.
+ */
+export function refSuscripcion(
+  userId: string,
+  planId: string,
+  programadoOpciones: boolean | OpcionesRefSuscripcion = false
+): string {
+  const opciones: OpcionesRefSuscripcion =
+    typeof programadoOpciones === "boolean" ? { programado: programadoOpciones } : programadoOpciones;
+  const sufijos: string[] = [];
+  if (opciones.incluyeIA) sufijos.push("ia");
+  if (opciones.programado) sufijos.push("prog");
+  return `${SUSCRIPCION_REF_PREFIX}${userId}:${planId}${sufijos.length ? `:${sufijos.join(":")}` : ""}`;
+}
+
+/** True si el external_reference incluye el adicional de rutinas con IA. */
+export function incluyeIADesdeRef(ref?: string | null): boolean {
+  const r = (ref ?? "").trim();
+  if (!r.startsWith(SUSCRIPCION_REF_PREFIX)) return false;
+  const partes = r.slice(SUSCRIPCION_REF_PREFIX.length).split(":");
+  return partes.slice(2).includes("ia");
 }
 
 /** True si la suscripción se creó como CAMBIO DE PLAN programado (inicio futuro,

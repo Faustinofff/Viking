@@ -3,11 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import {
+  IA_ADDON_PRECIO,
+  IA_GENERACIONES_POR_PERIODO,
   PLANES_SUSCRIPCION,
   SUSCRIPCION_VISIBLE,
   formatearPrecio,
   formatearFecha,
   planSuscripcionPorId,
+  precioMuestraMensual,
 } from "@/lib/experimental";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 
@@ -45,6 +48,8 @@ export default function SuscripcionPage() {
   const [cambioEnCurso, setCambioEnCurso] = useState(false);
   const [planActualId, setPlanActualId] = useState<string | null>(null);
   const [cambiando, setCambiando] = useState(false);
+  const [incluyeIA, setIncluyeIA] = useState(false);
+  const [iaIncluida, setIaIncluida] = useState(false);
 
   const pedir = async (ruta: string, metodo: "GET" | "POST" = "GET", cuerpo?: unknown) => {
     const { data: sesion } = await supabase.auth.getSession();
@@ -83,6 +88,8 @@ export default function SuscripcionPage() {
       setSub(data.subscription ?? null);
       setCambioEnCurso(data.cambio_en_curso === true);
       setPlanActualId(data.plan_id ?? null);
+      setIaIncluida(data.ia_incluida === true);
+      if (data.ia_incluida === true) setIncluyeIA(true);
 
       if (data.subscription?.subscription_id) {
         const sync = await pedir("/api/experimental/subscription/sync", "POST");
@@ -110,6 +117,7 @@ export default function SuscripcionPage() {
       setPlanElegido(planParam);
       setPlanFijado(planParam);
     }
+    if (params.get("ia") === "1") setIncluyeIA(true);
     void cargar(params.get("estado") === "ok");
   }, [cargar]);
 
@@ -126,6 +134,7 @@ export default function SuscripcionPage() {
       const data = await pedir("/api/experimental/subscription", "POST", {
         payer_email: email,
         plan_id: planElegido,
+        incluye_ia: incluyeIA,
       });
       if (!data) return;
       if (data.subscription) setSub(data.subscription);
@@ -332,7 +341,7 @@ export default function SuscripcionPage() {
                 <span className="text-xs text-white/40 block">Plan seleccionado</span>
                 <p className="text-lg font-bold leading-tight">{plan.nombre}</p>
                 <p className="text-base font-extrabold text-accent">
-                  ${formatearPrecio(plan.precioMuestra)}
+                  ${formatearPrecio(precioMuestraMensual(plan, incluyeIA))}
                   <span className="text-[10px] font-medium text-white/40">/mes</span>
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -343,6 +352,7 @@ export default function SuscripcionPage() {
                   <li>· Premium Viking</li>
                   {plan.personalizacion && <li>· Personalización</li>}
                   {plan.paginaWeb && <li>· Página web</li>}
+                  {incluyeIA && <li className="text-accent">· Viking IA ({IA_GENERACIONES_POR_PERIODO} generaciones)</li>}
                 </ul>
                 <button
                   type="button"
@@ -371,7 +381,7 @@ export default function SuscripcionPage() {
                       >
                         <p className="text-sm font-bold leading-tight">{p.nombre}</p>
                         <p className="text-base font-extrabold text-accent">
-                          ${formatearPrecio(p.precioMuestra)}
+                          ${formatearPrecio(precioMuestraMensual(p, incluyeIA))}
                           <span className="text-[10px] font-medium text-white/40">/mes</span>
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -382,6 +392,7 @@ export default function SuscripcionPage() {
                           <li>· Premium Viking</li>
                           {p.personalizacion && <li>· Personalización</li>}
                           {p.paginaWeb && <li>· Página web</li>}
+                          {incluyeIA && <li className="text-accent">· Viking IA</li>}
                         </ul>
                       </button>
                     );
@@ -389,6 +400,38 @@ export default function SuscripcionPage() {
                 </div>
               </div>
             )
+          )}
+
+          {puedeElegirPlan && (
+            <label
+              className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors ${
+                incluyeIA ? "border-accent bg-accent/10" : "border-white/10 bg-white/[0.03] hover:border-white/25"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={incluyeIA}
+                onChange={(e) => setIncluyeIA(e.target.checked)}
+                className="mt-0.5 accent-accent"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold">Adicional Viking IA</p>
+                  <p className="text-sm font-extrabold text-accent shrink-0">
+                    +${formatearPrecio(IA_ADDON_PRECIO)}
+                    <span className="text-[10px] font-medium text-white/40">/mes</span>
+                  </p>
+                </div>
+                <p className="text-[11px] text-white/50 mt-0.5">
+                  {IA_GENERACIONES_POR_PERIODO} generaciones de rutinas por período. Se cobra junto con tu plan, en el mismo pago.
+                </p>
+                {iaIncluida && !incluyeIA && (
+                  <p className="text-[11px] text-amber-300/80 mt-1">
+                    Tu plan actual incluye Viking IA: si lo destildás, se quita en el próximo período.
+                  </p>
+                )}
+              </div>
+            </label>
           )}
 
           {activa && (
@@ -401,6 +444,12 @@ export default function SuscripcionPage() {
                 <dt className="text-xs text-white/30">Próximo cobro</dt>
                 <dd className="text-white/80 mt-0.5">
                   {formatearFecha(sub?.next_payment_date ?? sub?.current_period_end)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-white/30">Viking IA</dt>
+                <dd className={`mt-0.5 ${iaIncluida ? "text-accent" : "text-white/50"}`}>
+                  {iaIncluida ? "Incluido en el plan" : "No incluido"}
                 </dd>
               </div>
             </dl>
@@ -435,17 +484,21 @@ export default function SuscripcionPage() {
                   : !emailPago
                     ? "Completá el email de Mercado Pago"
                     : cambiandoAhora
-                      ? `Cambiar a ${plan.nombre} por $${formatearPrecio(
-                          plan.precioMuestra
+                      ? `Cambiar a ${plan.nombre}${
+                          incluyeIA ? " + IA" : ""
+                        } por $${formatearPrecio(
+                          precioMuestraMensual(plan, incluyeIA)
                         )} / mes — arranca el ${formatearFecha(proximoVencimiento)}`
-                      : `Suscribirme por $${formatearPrecio(plan.precioMuestra)} / mes`}
+                      : `Suscribirme por $${formatearPrecio(precioMuestraMensual(plan, incluyeIA))} / mes`}
               </button>
               <p className="text-[11px] text-white/30 text-center">
                 {cambiandoAhora
                   ? `Sin cargo hoy: el cobro arranca cuando termine tu mes actual. Tu plan de siempre sigue hasta entonces (${formatearFecha(
                       proximoVencimiento
                     )}).`
-                  : `En Mercado Pago el monto aparece redondeado ($${formatearPrecio(plan.precioCobro)}) por comodidad.`}
+                  : `En Mercado Pago el monto aparece redondeado ($${formatearPrecio(
+                      plan.precioCobro + (incluyeIA ? IA_ADDON_PRECIO : 0)
+                    )}) por comodidad.`}
               </p>
             </div>
           )}

@@ -960,6 +960,10 @@ export interface PremiumData {
   premiumExpiresAt: string;
   paymentStatus: string;
   paymentDate: string;
+  /** Informativo: indica que el plan incluye el adicional de rutinas con IA.
+   *  NO autoriza IA por sí solo (el navegador puede editar el blob); la
+   *  autorización real vive en las tablas server-only `ai_routine_*`. */
+  incluyeIA?: boolean;
 }
 
 export async function getPremium(coachId: string): Promise<PremiumData | null> {

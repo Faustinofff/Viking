@@ -2,6 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { correoHabilitadoParaIA } from "@/lib/ai-access";
 import { registrarUsoIA, type UsoIA } from "@/lib/ai-usage";
+import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
+import {
+  asegurarAccesoLegacyIA,
+  consumirIARutinas,
+  esErrorFuncionFaltante,
+  liberarIARutinas,
+  reservarIARutinas,
+  type EstadoIARutinas,
+} from "@/lib/ai-routines-server";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +38,30 @@ async function getUserFromToken(token: string): Promise<{ id: string; email: str
     rol = String((profile as any)?.role ?? "").toLowerCase();
   }
   return { id: data.user.id, email: String(data.user.email ?? ""), rol };
+}
+
+function getServiceClient() {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) return null;
+  return createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+}
+
+function mensajeAccesoIA(motivo?: string): string {
+  switch (motivo) {
+    case "sin_creditos":
+      return `Usaste las ${IA_GENERACIONES_POR_PERIODO} generaciones de Viking IA de este período. Se renuevan con tu próximo pago confirmado.`;
+    case "periodo_vencido":
+      return "Tu período de Viking IA venció. Se renueva automáticamente con tu próximo pago confirmado.";
+    case "desactivado":
+      return "Viking IA está desactivado para tu cuenta. Podés activarlo desde Planes.";
+    case "sin_acceso":
+      return "Viking IA no está incluido en tu plan actual. Sumalo como adicional desde Planes.";
+    default:
+      return "Viking IA no está disponible en tu cuenta en este momento.";
+  }
+}
+
+function statusAccesoIA(motivo?: string): number {
+  return motivo === "sin_creditos" ? 429 : 403;
 }
 
 type EjercicioInput = { id: string; nombre: string; grupoMuscular: string };
@@ -818,6 +851,9 @@ function jsonParaReparar(contenido: string, parsed: any | null): string {
 
 export async function POST(req: NextRequest) {
   let usuario: { id: string; email: string; rol: string } | null = null;
+  let clienteIA: ReturnType<typeof getServiceClient> = null;
+  let reservaIAId: string | null = null;
+  let reservaResuelta = false;
   try {
     const auth = req.headers.get("authorization") ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
@@ -828,11 +864,32 @@ export async function POST(req: NextRequest) {
     }
     usuario = await getUserFromToken(token);
     if (!usuario) return NextResponse.json({ error: "Sesión inválida o expirada" }, { status: 401 });
-    if (!correoHabilitadoParaIA(usuario.email) || usuario.rol !== "coach") {
-      return NextResponse.json({ error: "La generación con IA está en fase de pruebas y no está habilitada para tu cuenta." }, { status: 403 });
+    if (usuario.rol !== "coach") {
+      return NextResponse.json({ error: "La generación de rutinas con IA está disponible solo para coaches." }, { status: 403 });
     }
     if (!VISION_BASE_URL || !VISION_API_KEY) {
       return NextResponse.json({ error: "El proveedor de IA no está configurado." }, { status: 500 });
+    }
+
+    clienteIA = getServiceClient();
+    if (!clienteIA) {
+      return NextResponse.json({ error: "El servicio de IA no está configurado en el servidor." }, { status: 500 });
+    }
+
+    // Acceso legacy de prueba: se traduce a un período manual de 30 días.
+    // No pisa créditos vigentes de una suscripción paga.
+    if (correoHabilitadoParaIA(usuario.email)) {
+      try {
+        await asegurarAccesoLegacyIA(clienteIA, usuario.id);
+      } catch (e) {
+        if (esErrorFuncionFaltante(e)) {
+          return NextResponse.json(
+            { error: "Viking IA todavía no está configurado. Falta aplicar la migración de la base de datos." },
+            { status: 503 }
+          );
+        }
+        console.warn("[Gemini routine] no se pudo preparar el acceso legacy", String((e as any)?.message ?? e));
+      }
     }
 
     const body = await req.json();
@@ -842,6 +899,35 @@ export async function POST(req: NextRequest) {
     if (!prompt) return NextResponse.json({ error: "Escribí qué rutina querés crear." }, { status: 400 });
     if (ejercicios.length === 0) {
       return NextResponse.json({ error: "No hay ejercicios cargados en tu sistema." }, { status: 400 });
+    }
+
+    // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
+    const generacionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    // Reserva atómica ANTES de llamar al proveedor. Si falla la generación,
+    // la reserva se libera y no consume crédito.
+    try {
+      const reserva = await reservarIARutinas(clienteIA, usuario.id, generacionId);
+      if (!reserva.ok) {
+        return NextResponse.json(
+          {
+            error: mensajeAccesoIA(reserva.motivo),
+            codigo: reserva.motivo === "sin_creditos" ? "sin_creditos_ia" : "sin_acceso_ia",
+            iaCreditos: reserva.estado,
+          },
+          { status: statusAccesoIA(reserva.motivo) }
+        );
+      }
+      reservaIAId = reserva.reservaId;
+    } catch (e) {
+      if (esErrorFuncionFaltante(e)) {
+        return NextResponse.json(
+          { error: "Viking IA todavía no está configurado. Falta aplicar la migración de la base de datos." },
+          { status: 503 }
+        );
+      }
+      console.error("[Gemini routine] no se pudo reservar crédito", String((e as any)?.message ?? e));
+      return NextResponse.json({ error: "No pudimos verificar tus créditos de IA. Probá de nuevo." }, { status: 500 });
     }
 
     const catalog = selectCatalog(prompt, ejercicios);
@@ -904,8 +990,6 @@ Respuesta:
 
     const user = `CATÁLOGO DE EJERCICIOS (id|nombre|grupo):\n${catalogText}\n\nPEDIDO DEL COACH:\n${prompt}`;
 
-    // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
-    const generacionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const mensajes = [{ role: "system", content: system }, { role: "user", content: user }];
     const llamadas: LlamadaIA[] = [];
     let motivoFallo = "";
@@ -963,11 +1047,22 @@ Respuesta:
 
     if (exitosa && routineFinal) {
       await persistirLlamadas(usuario.id, generacionId, llamadas, exitosa, "");
-      return NextResponse.json(routineFinal);
+      let creditos: EstadoIARutinas | null = null;
+      if (reservaIAId && clienteIA) {
+        creditos = await consumirIARutinas(clienteIA, usuario.id, reservaIAId);
+        reservaResuelta = true;
+      }
+      return NextResponse.json({ ...routineFinal, ...(creditos ? { iaCreditos: creditos } : {}) });
     }
 
     // Registramos el consumo real de TODAS las llamadas, aunque la generación haya fallado.
     await persistirLlamadas(usuario.id, generacionId, llamadas, null, motivoFallo || "gemini_error");
+
+    // Generación fallida: se libera la reserva para que no consuma un crédito.
+    if (reservaIAId && clienteIA) {
+      await liberarIARutinas(clienteIA, usuario.id, reservaIAId);
+      reservaResuelta = true;
+    }
 
     // Fallback determinista: se conserva, pero NUNCA se contabiliza como IA exitosa.
     const det = diversifyRoutine(buildDeterministic(prompt, ejercicios), ejercicios);
@@ -978,6 +1073,10 @@ Respuesta:
 
     return NextResponse.json({ error: `No se pudo generar la rutina con IA (${mensajeAmigable(motivoFallo)}). Probá de nuevo.` }, { status: 502 });
   } catch (err: any) {
+    if (reservaIAId && !reservaResuelta && clienteIA && usuario) {
+      await liberarIARutinas(clienteIA, usuario.id, reservaIAId);
+      reservaResuelta = true;
+    }
     console.error("routine generate error:", String(err?.message ?? err));
     return NextResponse.json({ error: "Error interno al generar la rutina." }, { status: 500 });
   }
