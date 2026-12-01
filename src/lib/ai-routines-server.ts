@@ -10,7 +10,20 @@
 
 import crypto from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getAdminClient } from "./admin";
 import { IA_GENERACIONES_POR_PERIODO } from "./experimental";
+
+/**
+ * Cliente único para TODO el estado de Viking IA.
+ *
+ * El panel admin usa `getAdminClient()`. Si el coach consultara el estado con
+ * otro cliente (por ejemplo, uno armado con variables de entorno distintas),
+ * la activación del admin no se vería reflejada. Todas las lecturas y escrituras
+ * de `ai_routine_*` pasan por este cliente.
+ */
+export function getIAAdminClient(): SupabaseClient {
+  return getAdminClient();
+}
 
 export interface EstadoIARutinas {
   acceso: boolean;

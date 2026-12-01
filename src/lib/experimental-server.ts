@@ -24,6 +24,7 @@ import {
 } from "./experimental";
 import {
   desactivarIARutinasDeSuscripcion,
+  getIAAdminClient,
   renovarIARutinas,
 } from "./ai-routines-server";
 
@@ -340,7 +341,7 @@ export async function activarPremiumDesdeSuscripcion(
   // confirmado. La RPC es idempotente: si el fin de período no avanzó, no
   // reinicia el consumo (webhooks/eventos duplicados).
   if (incluyeIA) {
-    await renovarIARutinas(client, {
+    await renovarIARutinas(getIAAdminClient(), {
       userId,
       fuente: "suscripcion",
       periodoInicio: String(mp?.current_period_start ?? "") || now,
@@ -350,7 +351,7 @@ export async function activarPremiumDesdeSuscripcion(
   } else {
     // Renovó un plan SIN IA: se retira el acceso si venía de la suscripción.
     // Un permiso manual del admin no se toca.
-    await desactivarIARutinasDeSuscripcion(client, userId);
+    await desactivarIARutinasDeSuscripcion(getIAAdminClient(), userId);
   }
 
   return { ok: true, premiumExpiresAt: blob.premium.premiumExpiresAt };

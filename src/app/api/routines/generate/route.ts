@@ -7,6 +7,7 @@ import {
   asegurarAccesoLegacyIA,
   consumirIARutinas,
   esErrorFuncionFaltante,
+  getIAAdminClient,
   liberarIARutinas,
   reservarIARutinas,
   type EstadoIARutinas,
@@ -23,7 +24,6 @@ const ROUTINES_GEMINI_MODEL = (process.env.ROUTINES_GEMINI_MODEL ?? "").trim();
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
 
 async function getUserFromToken(token: string): Promise<{ id: string; email: string; rol: string } | null> {
   const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -32,17 +32,23 @@ async function getUserFromToken(token: string): Promise<{ id: string; email: str
   const { data, error } = await client.auth.getUser(token);
   if (error || !data?.user) return null;
   let rol = "";
-  if (SUPABASE_SERVICE_KEY) {
-    const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+  try {
+    const admin = getIAAdminClient();
     const { data: profile } = await admin.from("profiles").select("role").eq("id", data.user.id).maybeSingle();
     rol = String((profile as any)?.role ?? "").toLowerCase();
+  } catch {
+    // Si falla la consulta, el gate de IA rechaza el acceso por rol.
   }
   return { id: data.user.id, email: String(data.user.email ?? ""), rol };
 }
 
+/** Mismo cliente que usa el panel admin: activar IA habilita al coach al instante. */
 function getServiceClient() {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) return null;
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+  try {
+    return getIAAdminClient();
+  } catch {
+    return null;
+  }
 }
 
 function mensajeAccesoIA(motivo?: string): string {
@@ -1111,8 +1117,7 @@ async function guardarUso(userId: string, uso: UsoIA): Promise<void> {
       costoInputUsd: uso.costoInputUsd, costoOutputUsd: uso.costoOutputUsd,
       costoTotalUsd: uso.costoTotalUsd, estimado: true,
     }));
-    if (!SUPABASE_SERVICE_KEY) return;
-    const client = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    const client = getIAAdminClient();
     const { data: profile } = await client.from("profiles").select("avatar_url").eq("id", userId).maybeSingle();
     let blob: Record<string, any> = {};
     let originalUrl = "";
