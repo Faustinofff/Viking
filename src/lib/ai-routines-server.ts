@@ -9,7 +9,7 @@
  */
 
 import crypto from "crypto";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { getAdminClient } from "./admin";
 import { IA_GENERACIONES_POR_PERIODO } from "./experimental";
 
@@ -23,6 +23,33 @@ import { IA_GENERACIONES_POR_PERIODO } from "./experimental";
  */
 export function getIAAdminClient(): SupabaseClient {
   return getAdminClient();
+}
+
+/**
+ * Segundo cliente con las variables de entorno del servidor. En algunos
+ * despliegues las RPCs se ejecutan contra este proyecto, mientras que el panel
+ * admin usa el cliente hardcoded. Las altas/bajas del admin se escriben en
+ * ambos para que nunca queden desincronizados.
+ */
+export function getIAEnvClient(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+/** Flag explícito del panel admin: `null` cuando todavía no hay fila. */
+export async function accesoHabilitadoPorAdmin(
+  client: SupabaseClient,
+  userId: string
+): Promise<boolean | null> {
+  const { data, error } = await client
+    .from("ai_routine_access")
+    .select("activo")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data.activo === true;
 }
 
 export interface EstadoIARutinas {
@@ -338,6 +365,25 @@ export async function otorgarIARutinasManual(
     // La tabla puede no existir todavía si falta la migración.
   }
 
+  const segundo = getIAEnvClient();
+  if (segundo) {
+    await renovarIARutinas(segundo, {
+      userId: args.userId,
+      fuente: "manual",
+      periodoInicio: ahora.toISOString(),
+      periodoFin: fin.toISOString(),
+      total: args.total ?? IA_GENERACIONES_POR_PERIODO,
+    });
+    try {
+      await segundo
+        .from("ai_routine_access")
+        .update({ activo: true, notas: args.notas ?? null, updated_at: ahora.toISOString() })
+        .eq("user_id", args.userId);
+    } catch {
+      // Proyecto sin la migración: no bloquea la activación en el principal.
+    }
+  }
+
   return estadoIARutinas(client, args.userId);
 }
 
@@ -346,9 +392,24 @@ export async function desactivarIARutinasManual(
   client: SupabaseClient,
   userId: string
 ): Promise<void> {
-  try {
-    await rpc(client, "ai_routine_desactivar", { p_user: userId });
-  } catch (e) {
-    console.warn("[IA rutinas] no se pudo desactivar el acceso", String((e as any)?.message ?? e));
-  }
+  const ahora = new Date().toISOString();
+  const clientes = [client, getIAEnvClient()].filter(Boolean) as SupabaseClient[];
+  await Promise.all(
+    clientes.map(async (c) => {
+      try {
+        await rpc(c, "ai_routine_desactivar", { p_user: userId });
+      } catch (e) {
+        console.warn("[IA rutinas] no se pudo desactivar el acceso", String((e as any)?.message ?? e));
+      }
+      // Escritura directa: la RPC puede no ver la fila en algunos proyectos.
+      try {
+        await c
+          .from("ai_routine_access")
+          .update({ activo: false, updated_at: ahora })
+          .eq("user_id", userId);
+      } catch {
+        // Tabla aún no migrada en este proyecto.
+      }
+    })
+  );
 }

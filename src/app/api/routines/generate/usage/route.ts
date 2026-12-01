@@ -4,6 +4,7 @@ import { correoHabilitadoParaIA } from "@/lib/ai-access";
 import { juntaUsos, type UsoIA } from "@/lib/ai-usage";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
+  accesoHabilitadoPorAdmin,
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
   estadoIARutinas,
@@ -62,9 +63,13 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Un coach habilitado a mano por el admin debe ver el acceso de inmediato.
-    // Si la RPC no lo ve, consultamos directamente las mismas tablas.
-    if (!estado.acceso && estado.motivo === "sin_acceso") {
+    // El panel admin es la autoridad para altas y bajas manuales.
+    const habilitadoPorAdmin = await accesoHabilitadoPorAdmin(admin, userId);
+    if (habilitadoPorAdmin === false) {
+      estado = { acceso: false, motivo: "desactivado", fuente: estado.fuente };
+    } else if (!estado.acceso && estado.motivo === "sin_acceso") {
+      // Un coach habilitado a mano debe verlo de inmediato, aunque la RPC
+      // no vea la fila en este proyecto.
       const directo = await estadoIARutinasDirecto(admin, userId);
       if (directo) estado = directo;
     }

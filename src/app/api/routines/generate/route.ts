@@ -4,6 +4,7 @@ import { correoHabilitadoParaIA } from "@/lib/ai-access";
 import { registrarUsoIA, type UsoIA } from "@/lib/ai-usage";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
+  accesoHabilitadoPorAdmin,
   asegurarAccesoLegacyIA,
   consumirIARutinas,
   esErrorFuncionFaltante,
@@ -905,6 +906,16 @@ export async function POST(req: NextRequest) {
     if (!prompt) return NextResponse.json({ error: "Escribí qué rutina querés crear." }, { status: 400 });
     if (ejercicios.length === 0) {
       return NextResponse.json({ error: "No hay ejercicios cargados en tu sistema." }, { status: 400 });
+    }
+
+    // Si el admin desactivó Viking IA, se bloquea acá aunque la RPC de reserva
+    // todavía vea créditos vigentes en otro proyecto.
+    const habilitadoPorAdmin = await accesoHabilitadoPorAdmin(clienteIA, usuario.id);
+    if (habilitadoPorAdmin === false) {
+      return NextResponse.json(
+        { error: mensajeAccesoIA("desactivado"), codigo: "sin_acceso_ia" },
+        { status: 403 }
+      );
     }
 
     // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
