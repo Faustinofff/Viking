@@ -4,7 +4,6 @@ import { correoHabilitadoParaIA } from "@/lib/ai-access";
 import { registrarUsoIA, type UsoIA } from "@/lib/ai-usage";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
-  accesoHabilitadoPorAdmin,
   asegurarAccesoLegacyIA,
   consumirIARutinas,
   esErrorFuncionFaltante,
@@ -909,9 +908,14 @@ export async function POST(req: NextRequest) {
     }
 
     // Si el admin desactivó Viking IA, se bloquea acá aunque la RPC de reserva
-    // todavía vea créditos vigentes en otro proyecto.
-    const habilitadoPorAdmin = await accesoHabilitadoPorAdmin(clienteIA, usuario.id);
-    if (habilitadoPorAdmin === false) {
+    // todavía vea créditos vigentes. Lectura directa en esta ruta para no
+    // depender de estados en caché de las RPCs.
+    const { data: filaAcceso } = await clienteIA
+      .from("ai_routine_access")
+      .select("activo")
+      .eq("user_id", usuario.id)
+      .maybeSingle();
+    if (filaAcceso && filaAcceso.activo !== true) {
       return NextResponse.json(
         { error: mensajeAccesoIA("desactivado"), codigo: "sin_acceso_ia" },
         { status: 403 }

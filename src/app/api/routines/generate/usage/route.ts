@@ -4,16 +4,74 @@ import { correoHabilitadoParaIA } from "@/lib/ai-access";
 import { juntaUsos, type UsoIA } from "@/lib/ai-usage";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
-  accesoHabilitadoPorAdmin,
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
-  estadoIARutinas,
-  estadoIARutinasDirecto,
   getIAAdminClient,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Estado leído directamente de las tablas del panel admin, en esta misma ruta.
+ * Las RPCs `ai_routine_estado` pueden devolver un estado desactualizado en
+ * algunos despliegues; el flag `ai_routine_access.activo` es la autoridad.
+ */
+async function estadoDirecto(
+  client: ReturnType<typeof getIAAdminClient>,
+  userId: string
+): Promise<EstadoIARutinas> {
+  const ahora = new Date().toISOString();
+  const [acceso, creditos, reservas] = await Promise.all([
+    client
+      .from("ai_routine_access")
+      .select("activo,fuente")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    client
+      .from("ai_routine_credits")
+      .select("fuente,periodo_inicio,periodo_fin,total,usadas")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    client
+      .from("ai_routine_reservations")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("estado", "reservada")
+      .gt("expires_at", ahora),
+  ]);
+
+  const fila = acceso.data;
+  if (!fila) return { acceso: false, motivo: "sin_acceso" };
+  if (fila.activo !== true) {
+    return { acceso: false, motivo: "desactivado", fuente: fila.fuente ?? undefined };
+  }
+
+  const credito = creditos.data;
+  if (!credito || !credito.periodo_fin || Date.parse(String(credito.periodo_fin)) <= Date.now()) {
+    return {
+      acceso: false,
+      motivo: "periodo_vencido",
+      fuente: credito?.fuente ?? fila.fuente ?? undefined,
+      periodo_fin: credito?.periodo_fin ?? null,
+    };
+  }
+
+  const total = Math.max(0, Number(credito.total ?? 0));
+  const usadas = Math.max(0, Number(credito.usadas ?? 0));
+  const reservadas = Math.max(0, Number(reservas.count ?? 0));
+  return {
+    acceso: true,
+    fuente: String(credito.fuente ?? fila.fuente ?? "manual"),
+    total,
+    usadas,
+    reservadas,
+    disponibles: Math.max(total - usadas - reservadas, 0),
+    periodo_inicio: credito.periodo_inicio ?? null,
+    periodo_fin: credito.periodo_fin ?? null,
+    renovacion: credito.periodo_fin ?? null,
+  };
+}
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
@@ -48,42 +106,18 @@ export async function GET(req: NextRequest) {
     }
 
     const esLegacy = correoHabilitadoParaIA(email);
-    let estado: EstadoIARutinas = { acceso: false, motivo: "sin_acceso" };
     let configurado = true;
-    try {
-      estado = esLegacy
-        ? await asegurarAccesoLegacyIA(admin, userId)
-        : await estadoIARutinas(admin, userId);
-    } catch (e) {
-      if (esErrorFuncionFaltante(e)) {
-        configurado = false;
-        estado = { acceso: false, motivo: "no_configurado" };
-      } else {
-        throw e;
+    if (esLegacy) {
+      try {
+        await asegurarAccesoLegacyIA(admin, userId);
+      } catch (e) {
+        if (esErrorFuncionFaltante(e)) configurado = false;
+        else throw e;
       }
     }
 
-    // El panel admin es la autoridad para altas y bajas manuales.
-    const habilitadoPorAdmin = await accesoHabilitadoPorAdmin(admin, userId);
-    const depuracion = req.nextUrl.searchParams.get("debug") === "ia"
-      ? {
-          build: "ia-directo-v4",
-          userId,
-          email,
-          habilitadoPorAdmin,
-          filaAdmin: (await admin.from("ai_routine_access").select("*").eq("user_id", userId).maybeSingle()).data,
-          rpc: await estadoIARutinas(admin, userId).catch((e) => ({ error: String((e as any)?.message ?? e) })),
-          estadoAntes: estado,
-        }
-      : null;
-    if (habilitadoPorAdmin === false) {
-      estado = { acceso: false, motivo: "desactivado", fuente: estado.fuente };
-    } else if (!estado.acceso && estado.motivo === "sin_acceso") {
-      // Un coach habilitado a mano debe verlo de inmediato, aunque la RPC
-      // no vea la fila en este proyecto.
-      const directo = await estadoIARutinasDirecto(admin, userId);
-      if (directo) estado = directo;
-    }
+    // Alta/baja del admin = autoridad final, sin depender de las RPCs.
+    const estado: EstadoIARutinas = await estadoDirecto(admin, userId);
 
     let usos: UsoIA[] = [];
     if (profile?.avatar_url) {
@@ -102,7 +136,6 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
-        ...(depuracion ? { debug: depuracion } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
