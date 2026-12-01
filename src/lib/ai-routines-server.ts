@@ -93,6 +93,55 @@ export async function estadoIARutinas(
 }
 
 /**
+ * Estado leyendo directamente las tablas que usa el panel admin.
+ * Se usa como respaldo si la RPC `ai_routine_estado` no ve el acceso recién
+ * otorgado: la activación del admin SIEMPRE debe reflejarse en el coach.
+ */
+export async function estadoIARutinasDirecto(
+  client: SupabaseClient,
+  userId: string
+): Promise<EstadoIARutinas | null> {
+  const ahora = new Date().toISOString();
+  const [acceso, creditos, reservas] = await Promise.all([
+    client
+      .from("ai_routine_access")
+      .select("activo, fuente")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    client
+      .from("ai_routine_credits")
+      .select("fuente, periodo_inicio, periodo_fin, total, usadas")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    client
+      .from("ai_routine_reservations")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("estado", "reservada")
+      .gt("expires_at", ahora),
+  ]);
+
+  if (acceso.error || creditos.error || reservas.error) return null;
+  if (acceso.data?.activo !== true || !creditos.data) return null;
+  if (Date.parse(String(creditos.data.periodo_fin ?? 0)) <= Date.now()) return null;
+
+  const total = Math.max(0, Number(creditos.data.total ?? 0));
+  const usadas = Math.max(0, Number(creditos.data.usadas ?? 0));
+  const reservadas = Math.max(0, Number(reservas.count ?? 0));
+  return {
+    acceso: true,
+    fuente: String(creditos.data.fuente ?? acceso.data.fuente ?? "manual"),
+    total,
+    usadas,
+    reservadas,
+    disponibles: Math.max(total - usadas - reservadas, 0),
+    periodo_inicio: creditos.data.periodo_inicio ?? null,
+    periodo_fin: creditos.data.periodo_fin ?? null,
+    renovacion: creditos.data.periodo_fin ?? null,
+  };
+}
+
+/**
  * Acceso legacy de prueba (allowlist por email). Si el coach todavía no tiene
  * fila de créditos, o su período venció, se le crea un período manual de 30 días.
  * Si ya tiene un período vigente (por ejemplo, de una suscripción paga), no lo toca.

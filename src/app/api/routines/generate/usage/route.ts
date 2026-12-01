@@ -7,6 +7,7 @@ import {
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
   estadoIARutinas,
+  estadoIARutinasDirecto,
   getIAAdminClient,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
@@ -47,11 +48,13 @@ export async function GET(req: NextRequest) {
 
     const esLegacy = correoHabilitadoParaIA(email);
     let estado: EstadoIARutinas = { acceso: false, motivo: "sin_acceso" };
+    let estadoRpc: EstadoIARutinas | null = null;
     let configurado = true;
     try {
-      estado = esLegacy
+      estadoRpc = esLegacy
         ? await asegurarAccesoLegacyIA(admin, userId)
         : await estadoIARutinas(admin, userId);
+      estado = estadoRpc;
     } catch (e) {
       if (esErrorFuncionFaltante(e)) {
         configurado = false;
@@ -59,6 +62,13 @@ export async function GET(req: NextRequest) {
       } else {
         throw e;
       }
+    }
+
+    // Un coach habilitado a mano por el admin debe ver el acceso de inmediato.
+    // Si la RPC no lo ve, consultamos directamente las mismas tablas.
+    if (!estado.acceso && estado.motivo === "sin_acceso") {
+      const directo = await estadoIARutinasDirecto(admin, userId);
+      if (directo) estado = directo;
     }
 
     let usos: UsoIA[] = [];
@@ -78,6 +88,9 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
+        ...(req.nextUrl.searchParams.get("debug") === "ia"
+          ? { debug: { build: "ia-directo-v3", userId, estadoRpc, estadoFinal: estado } }
+          : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
