@@ -6,6 +6,7 @@ import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
+  estadoIARutinas,
   getIAAdminClient,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
@@ -118,6 +119,14 @@ export async function GET(req: NextRequest) {
 
     // Alta/baja del admin = autoridad final, sin depender de las RPCs.
     const estado: EstadoIARutinas = await estadoDirecto(admin, userId);
+    const depuracion = req.nextUrl.searchParams.get("debug") === "ia"
+      ? {
+          userId,
+          email,
+          fila: (await admin.from("ai_routine_access").select("*").eq("user_id", userId).maybeSingle()).data,
+          rpc: await estadoIARutinas(admin, userId).catch((e) => ({ error: String((e as any)?.message ?? e) })),
+        }
+      : undefined;
 
     let usos: UsoIA[] = [];
     if (profile?.avatar_url) {
@@ -136,6 +145,8 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
+        iaVersion: "v6",
+        ...(depuracion ? { debug: depuracion } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
