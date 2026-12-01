@@ -7,7 +7,6 @@ import {
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
   getIAAdminClient,
-  renovarIARutinas,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
 
@@ -58,13 +57,18 @@ async function estadoDirecto(
     // El permiso del admin es permanente: se renuevan 20 usos cada 30 días.
     const inicio = ahora.toISOString();
     const fin = new Date(ahora.getTime() + 30 * 86_400_000).toISOString();
-    await renovarIARutinas(client, {
-      userId,
-      fuente: credito?.fuente === "legacy" ? "legacy" : "manual",
-      periodoInicio: inicio,
-      periodoFin: fin,
-      total: IA_GENERACIONES_POR_PERIODO,
-    });
+    await client.from("ai_routine_credits").upsert(
+      {
+        user_id: userId,
+        fuente: credito?.fuente === "legacy" ? "legacy" : "manual",
+        periodo_inicio: inicio,
+        periodo_fin: fin,
+        total: IA_GENERACIONES_POR_PERIODO,
+        usadas: 0,
+        updated_at: inicio,
+      },
+      { onConflict: "user_id" }
+    );
     credito = (
       await client
         .from("ai_routine_credits")

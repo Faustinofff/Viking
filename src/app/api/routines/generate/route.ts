@@ -9,7 +9,6 @@ import {
   esErrorFuncionFaltante,
   getIAAdminClient,
   liberarIARutinas,
-  renovarIARutinas,
   reservarIARutinas,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
@@ -938,13 +937,18 @@ export async function POST(req: NextRequest) {
       ["manual", "legacy"].includes(String(creditoActual.fuente)) &&
       (!creditoActual.periodo_fin || Date.parse(String(creditoActual.periodo_fin)) <= ahoraIA.getTime())
     ) {
-      await renovarIARutinas(clienteIA, {
-        userId: usuario.id,
-        fuente: String(creditoActual.fuente) as "manual" | "legacy",
-        periodoInicio: ahoraIA.toISOString(),
-        periodoFin: new Date(ahoraIA.getTime() + 30 * 86_400_000).toISOString(),
-        total: IA_GENERACIONES_POR_PERIODO,
-      });
+      await clienteIA.from("ai_routine_credits").upsert(
+        {
+          user_id: usuario.id,
+          fuente: String(creditoActual.fuente) as "manual" | "legacy",
+          periodo_inicio: ahoraIA.toISOString(),
+          periodo_fin: new Date(ahoraIA.getTime() + 30 * 86_400_000).toISOString(),
+          total: IA_GENERACIONES_POR_PERIODO,
+          usadas: 0,
+          updated_at: ahoraIA.toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
     }
 
     // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
