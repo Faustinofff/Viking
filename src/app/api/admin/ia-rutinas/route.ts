@@ -103,12 +103,13 @@ export async function GET(req: NextRequest) {
     if (coachesError) throw coachesError;
 
     const ids = (coaches ?? []).map((c: any) => c.id);
+    const futuro = new Date(Date.now() + 86_400_000).toISOString();
     let accesos: any[] = [];
     let creditos: any[] = [];
     if (ids.length > 0) {
       const [resAccesos, resCreditos] = await Promise.all([
-        client.from("ai_routine_access").select("*").in("user_id", ids),
-        client.from("ai_routine_credits").select("*").in("user_id", ids),
+        client.from("ai_routine_access").select("*").in("user_id", ids).lt("created_at", futuro),
+        client.from("ai_routine_credits").select("*").in("user_id", ids).lt("periodo_inicio", futuro),
       ]);
       if (resAccesos.error) throw resAccesos.error;
       if (resCreditos.error) throw resCreditos.error;
@@ -176,15 +177,18 @@ export async function POST(req: NextRequest) {
       await desactivarIARutinasManual(client, coachId);
     }
 
+    const futuro = new Date(Date.now() + 86_400_000).toISOString();
     const { data: acceso } = await client
       .from("ai_routine_access")
       .select("*")
       .eq("user_id", coachId)
+      .lt("created_at", futuro)
       .maybeSingle();
     const { data: credito } = await client
       .from("ai_routine_credits")
       .select("*")
       .eq("user_id", coachId)
+      .lt("periodo_inicio", futuro)
       .maybeSingle();
 
     const [fila] = construirFilas([{ ...profile }], acceso ? [acceso] : [], credito ? [credito] : []);

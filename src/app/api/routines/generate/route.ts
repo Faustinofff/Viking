@@ -9,6 +9,7 @@ import {
   esErrorFuncionFaltante,
   getIAAdminClient,
   liberarIARutinas,
+  renovarIARutinas,
   reservarIARutinas,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
@@ -907,19 +908,43 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No hay ejercicios cargados en tu sistema." }, { status: 400 });
     }
 
-    // Si el admin desactivó Viking IA, se bloquea acá aunque la RPC de reserva
-    // todavía vea créditos vigentes. Lectura directa en esta ruta para no
-    // depender de estados en caché de las RPCs.
+    // Flag del panel admin: lectura fresca (la URL cambia en cada llamada para
+    // evitar respuestas GET cacheadas por PostgREST en producción).
+    const ahoraIA = new Date();
+    const futuroIA = new Date(ahoraIA.getTime() + 86_400_000).toISOString();
     const { data: filaAcceso } = await clienteIA
       .from("ai_routine_access")
       .select("activo")
       .eq("user_id", usuario.id)
+      .lt("created_at", futuroIA)
       .maybeSingle();
     if (filaAcceso && filaAcceso.activo !== true) {
       return NextResponse.json(
         { error: mensajeAccesoIA("desactivado"), codigo: "sin_acceso_ia" },
         { status: 403 }
       );
+    }
+
+    // El permiso del admin es permanente: se renuevan 20 usos cada 30 días.
+    const { data: creditoActual } = await clienteIA
+      .from("ai_routine_credits")
+      .select("fuente,periodo_fin")
+      .eq("user_id", usuario.id)
+      .lt("periodo_inicio", futuroIA)
+      .maybeSingle();
+    if (
+      filaAcceso?.activo === true &&
+      creditoActual &&
+      ["manual", "legacy"].includes(String(creditoActual.fuente)) &&
+      (!creditoActual.periodo_fin || Date.parse(String(creditoActual.periodo_fin)) <= ahoraIA.getTime())
+    ) {
+      await renovarIARutinas(clienteIA, {
+        userId: usuario.id,
+        fuente: String(creditoActual.fuente) as "manual" | "legacy",
+        periodoInicio: ahoraIA.toISOString(),
+        periodoFin: new Date(ahoraIA.getTime() + 30 * 86_400_000).toISOString(),
+        total: IA_GENERACIONES_POR_PERIODO,
+      });
     }
 
     // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.

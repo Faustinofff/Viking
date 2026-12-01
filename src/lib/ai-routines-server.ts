@@ -384,6 +384,26 @@ export async function otorgarIARutinasManual(
     }
   }
 
+  // Alta manual = período nuevo con las 20 generaciones completas.
+  // Escritura directa (PATCH) para no depender del estado que devuelve la RPC.
+  const clientesEscritura = [client, getIAEnvClient()].filter(Boolean) as SupabaseClient[];
+  await Promise.all(
+    clientesEscritura.map(async (c) => {
+      await c.from("ai_routine_credits").upsert(
+        {
+          user_id: args.userId,
+          fuente: "manual",
+          periodo_inicio: ahora.toISOString(),
+          periodo_fin: fin.toISOString(),
+          total: args.total ?? IA_GENERACIONES_POR_PERIODO,
+          usadas: 0,
+          updated_at: ahora.toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
+    })
+  );
+
   return estadoIARutinas(client, args.userId);
 }
 

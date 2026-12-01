@@ -6,52 +6,44 @@ import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
   asegurarAccesoLegacyIA,
   esErrorFuncionFaltante,
-  estadoIARutinas,
   getIAAdminClient,
+  renovarIARutinas,
   type EstadoIARutinas,
 } from "@/lib/ai-routines-server";
 
 export const dynamic = "force-dynamic";
 
-let debugLectura: Record<string, unknown> | null = null;
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 /**
- * Estado leído directamente de las tablas del panel admin, en esta misma ruta.
- * Las RPCs `ai_routine_estado` pueden devolver un estado desactualizado en
- * algunos despliegues; el flag `ai_routine_access.activo` es la autoridad.
+ * Lee el estado leyendo directamente las tablas que usa el panel admin.
+ *
+ * IMPORTANTE: las respuestas GET de PostgREST pueden quedar cacheadas en
+ * producción (el panel ve un valor y el coach otro). Por eso cada consulta
+ * lleva un filtro `created_at < mañana` con la fecha calculada en cada llamada:
+ * la URL cambia siempre y la lectura es fresca.
  */
 async function estadoDirecto(
   client: ReturnType<typeof getIAAdminClient>,
   userId: string
 ): Promise<EstadoIARutinas> {
-  const ahora = new Date().toISOString();
-  const [acceso, creditos, reservas] = await Promise.all([
+  const ahora = new Date();
+  const futuro = new Date(ahora.getTime() + 86_400_000).toISOString();
+  const [acceso, creditos] = await Promise.all([
     client
       .from("ai_routine_access")
       .select("activo,fuente")
       .eq("user_id", userId)
+      .lt("created_at", futuro)
       .maybeSingle(),
     client
       .from("ai_routine_credits")
       .select("fuente,periodo_inicio,periodo_fin,total,usadas")
       .eq("user_id", userId)
+      .lt("periodo_inicio", futuro)
       .maybeSingle(),
-    client
-      .from("ai_routine_reservations")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", userId)
-      .eq("estado", "reservada")
-      .gt("expires_at", ahora),
   ]);
-
-  debugLectura = {
-    accesoData: acceso.data,
-    accesoError: acceso.error?.message ?? null,
-    creditosData: creditos.data,
-    creditosError: creditos.error?.message ?? null,
-    reservasCount: reservas.count,
-    userId,
-  };
 
   const fila = acceso.data;
   if (!fila) return { acceso: false, motivo: "sin_acceso" };
@@ -59,8 +51,31 @@ async function estadoDirecto(
     return { acceso: false, motivo: "desactivado", fuente: fila.fuente ?? undefined };
   }
 
-  const credito = creditos.data;
-  if (!credito || !credito.periodo_fin || Date.parse(String(credito.periodo_fin)) <= Date.now()) {
+  let credito: any = creditos.data;
+  const vencido = !credito?.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime();
+  const renovable = vencido && ["manual", "legacy", null, undefined].includes(credito?.fuente ?? null);
+  if (renovable) {
+    // El permiso del admin es permanente: se renuevan 20 usos cada 30 días.
+    const inicio = ahora.toISOString();
+    const fin = new Date(ahora.getTime() + 30 * 86_400_000).toISOString();
+    await renovarIARutinas(client, {
+      userId,
+      fuente: credito?.fuente === "legacy" ? "legacy" : "manual",
+      periodoInicio: inicio,
+      periodoFin: fin,
+      total: IA_GENERACIONES_POR_PERIODO,
+    });
+    credito = (
+      await client
+        .from("ai_routine_credits")
+        .select("fuente,periodo_inicio,periodo_fin,total,usadas")
+        .eq("user_id", userId)
+        .lt("periodo_inicio", futuro)
+        .maybeSingle()
+    ).data;
+  }
+
+  if (!credito || !credito.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime()) {
     return {
       acceso: false,
       motivo: "periodo_vencido",
@@ -68,6 +83,13 @@ async function estadoDirecto(
       periodo_fin: credito?.periodo_fin ?? null,
     };
   }
+
+  const reservas = await client
+    .from("ai_routine_reservations")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("estado", "reservada")
+    .gt("expires_at", ahora.toISOString());
 
   const total = Math.max(0, Number(credito.total ?? 0));
   const usadas = Math.max(0, Number(credito.usadas ?? 0));
@@ -84,9 +106,6 @@ async function estadoDirecto(
     renovacion: credito.periodo_fin ?? null,
   };
 }
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 /**
  * Estado del adicional de IA para el coach autenticado:
@@ -128,17 +147,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Alta/baja del admin = autoridad final, sin depender de las RPCs.
     const estado: EstadoIARutinas = await estadoDirecto(admin, userId);
-    const depuracion = req.nextUrl.searchParams.get("debug") === "ia"
-      ? {
-          userId,
-          email,
-          lectura: debugLectura,
-          fila: (await admin.from("ai_routine_access").select("*").eq("user_id", userId).maybeSingle()).data,
-          rpc: await estadoIARutinas(admin, userId).catch((e) => ({ error: String((e as any)?.message ?? e) })),
-        }
-      : undefined;
 
     let usos: UsoIA[] = [];
     if (profile?.avatar_url) {
@@ -157,8 +166,6 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
-        iaVersion: "v6",
-        ...(depuracion ? { debug: depuracion } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
