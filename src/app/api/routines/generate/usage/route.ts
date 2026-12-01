@@ -13,6 +13,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
+let debugLectura: Record<string, unknown> | null = null;
+
 /**
  * Estado leído directamente de las tablas del panel admin, en esta misma ruta.
  * Las RPCs `ai_routine_estado` pueden devolver un estado desactualizado en
@@ -41,6 +43,15 @@ async function estadoDirecto(
       .eq("estado", "reservada")
       .gt("expires_at", ahora),
   ]);
+
+  debugLectura = {
+    accesoData: acceso.data,
+    accesoError: acceso.error?.message ?? null,
+    creditosData: creditos.data,
+    creditosError: creditos.error?.message ?? null,
+    reservasCount: reservas.count,
+    userId,
+  };
 
   const fila = acceso.data;
   if (!fila) return { acceso: false, motivo: "sin_acceso" };
@@ -123,6 +134,7 @@ export async function GET(req: NextRequest) {
       ? {
           userId,
           email,
+          lectura: debugLectura,
           fila: (await admin.from("ai_routine_access").select("*").eq("user_id", userId).maybeSingle()).data,
           rpc: await estadoIARutinas(admin, userId).catch((e) => ({ error: String((e as any)?.message ?? e) })),
         }
