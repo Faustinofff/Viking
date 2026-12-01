@@ -65,6 +65,17 @@ export async function GET(req: NextRequest) {
 
     // El panel admin es la autoridad para altas y bajas manuales.
     const habilitadoPorAdmin = await accesoHabilitadoPorAdmin(admin, userId);
+    const depuracion = req.nextUrl.searchParams.get("debug") === "ia"
+      ? {
+          build: "ia-directo-v4",
+          userId,
+          email,
+          habilitadoPorAdmin,
+          filaAdmin: (await admin.from("ai_routine_access").select("*").eq("user_id", userId).maybeSingle()).data,
+          rpc: await estadoIARutinas(admin, userId).catch((e) => ({ error: String((e as any)?.message ?? e) })),
+          estadoAntes: estado,
+        }
+      : null;
     if (habilitadoPorAdmin === false) {
       estado = { acceso: false, motivo: "desactivado", fuente: estado.fuente };
     } else if (!estado.acceso && estado.motivo === "sin_acceso") {
@@ -91,6 +102,7 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
+        ...(depuracion ? { debug: depuracion } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
