@@ -169,6 +169,108 @@ export async function estadoIARutinasDirecto(
 }
 
 /**
+ * Estado fresco leyendo directamente las tablas que usa el panel admin.
+ *
+ * IMPORTANTE: las respuestas GET de PostgREST pueden quedar cacheadas en
+ * producción (el panel ve un valor y el coach otro). Por eso cada consulta
+ * lleva un filtro `created_at < mañana` con la fecha calculada en cada llamada:
+ * la URL cambia siempre y la lectura es fresca.
+ *
+ * Incluye la renovación automática del permiso manual/legacy: el permiso del
+ * admin es permanente y se renuevan las generaciones cada 30 días.
+ */
+export async function estadoIARutinasFresco(
+  client: SupabaseClient,
+  userId: string
+): Promise<EstadoIARutinas> {
+  const ahora = new Date();
+  const futuro = new Date(ahora.getTime() + 86_400_000).toISOString();
+  const [acceso, creditos] = await Promise.all([
+    client
+      .from("ai_routine_access")
+      .select("activo,fuente")
+      .eq("user_id", userId)
+      .lt("created_at", futuro)
+      .maybeSingle(),
+    client
+      .from("ai_routine_credits")
+      .select("fuente,periodo_inicio,periodo_fin,total,usadas")
+      .eq("user_id", userId)
+      .lt("periodo_inicio", futuro)
+      .maybeSingle(),
+  ]);
+
+  const fila = acceso.data;
+  if (!fila) return { acceso: false, motivo: "sin_acceso" };
+  if (fila.activo !== true) {
+    return { acceso: false, motivo: "desactivado", fuente: fila.fuente ?? undefined };
+  }
+
+  let credito: any = creditos.data;
+  const vencido = !credito?.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime();
+  const renovable = vencido && ["manual", "legacy", null, undefined].includes(credito?.fuente ?? null);
+  if (renovable) {
+    const inicio = ahora.toISOString();
+    const fin = new Date(ahora.getTime() + 30 * 86_400_000).toISOString();
+    const fuente = credito?.fuente === "legacy" ? "legacy" : "manual";
+    const renovado = await client.from("ai_routine_credits").upsert(
+      {
+        user_id: userId,
+        fuente,
+        periodo_inicio: inicio,
+        periodo_fin: fin,
+        total: IA_GENERACIONES_POR_PERIODO,
+        usadas: 0,
+        updated_at: inicio,
+      },
+      { onConflict: "user_id" }
+    );
+    // No se vuelve a leer la fila: el GET podría devolver la respuesta anterior
+    // cacheada. Se usa el período recién escrito.
+    if (!renovado.error) {
+      credito = {
+        fuente,
+        periodo_inicio: inicio,
+        periodo_fin: fin,
+        total: IA_GENERACIONES_POR_PERIODO,
+        usadas: 0,
+      };
+    }
+  }
+
+  if (!credito || !credito.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime()) {
+    return {
+      acceso: false,
+      motivo: "periodo_vencido",
+      fuente: credito?.fuente ?? fila.fuente ?? undefined,
+      periodo_fin: credito?.periodo_fin ?? null,
+    };
+  }
+
+  const reservas = await client
+    .from("ai_routine_reservations")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("estado", "reservada")
+    .gt("expires_at", ahora.toISOString());
+
+  const total = Math.max(0, Number(credito.total ?? 0));
+  const usadas = Math.max(0, Number(credito.usadas ?? 0));
+  const reservadas = Math.max(0, Number(reservas.count ?? 0));
+  return {
+    acceso: true,
+    fuente: String(credito.fuente ?? fila.fuente ?? "manual"),
+    total,
+    usadas,
+    reservadas,
+    disponibles: Math.max(total - usadas - reservadas, 0),
+    periodo_inicio: credito.periodo_inicio ?? null,
+    periodo_fin: credito.periodo_fin ?? null,
+    renovacion: credito.periodo_fin ?? null,
+  };
+}
+
+/**
  * Acceso legacy de prueba (allowlist por email). Si el coach todavía no tiene
  * fila de créditos, o su período venció, se le crea un período manual de 30 días.
  * Si ya tiene un período vigente (por ejemplo, de una suscripción paga), no lo toca.

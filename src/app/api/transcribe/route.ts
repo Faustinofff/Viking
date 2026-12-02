@@ -1,12 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireVikingIA } from "@/lib/ia-request";
+import { rateLimit, rateLimitKey } from "@/lib/rate-limit";
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const TRANSCRIBE_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+
+/** Groq acepta hasta 25 MB; dejamos margen para no gastar ancho de banda inútil. */
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+const LIMITE_POR_MINUTO = 20;
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
+    // Solo coaches con Viking IA activa pueden usar el micrófono de la app.
+    const gate = await requireVikingIA(req, { requireCredits: false });
+    if (!gate.ok) {
+      return NextResponse.json(gate.body, { status: gate.status });
+    }
+
+    const limite = rateLimit(rateLimitKey("transcribe", gate.user.id), LIMITE_POR_MINUTO, 60_000);
+    if (!limite.ok) {
+      return NextResponse.json(
+        { error: "Hiciste muchos intentos de dictado seguidos. Esperá unos segundos." },
+        { status: 429, headers: { "Retry-After": String(limite.retryAfter) } }
+      );
+    }
+
     if (!GROQ_API_KEY) {
       return NextResponse.json({ error: "GROQ_API_KEY no configurada." }, { status: 500 });
     }
@@ -15,6 +35,20 @@ export async function POST(req: NextRequest) {
     const file = form.get("file");
     if (!file || typeof file === "string") {
       return NextResponse.json({ error: "No se recibió audio." }, { status: 400 });
+    }
+
+    if (file.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json(
+        { error: "El audio es demasiado largo. Grabá un mensaje más corto." },
+        { status: 413 }
+      );
+    }
+    if (file.size === 0) {
+      return NextResponse.json({ error: "El audio está vacío." }, { status: 400 });
+    }
+    const tipo = String(file.type ?? "");
+    if (tipo && !tipo.startsWith("audio/") && !tipo.startsWith("video/")) {
+      return NextResponse.json({ error: "Formato de audio no soportado." }, { status: 415 });
     }
 
     const models = ["whisper-large-v3-turbo", "whisper-large-v3"];

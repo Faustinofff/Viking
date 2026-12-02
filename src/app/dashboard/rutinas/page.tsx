@@ -249,12 +249,25 @@ export default function RutinasPage() {
     setTranscribing(true);
     setAiError("");
     try {
+      const token = await tokenSupabase();
+      if (!token) {
+        setAiError("Sesión expirada. Volvé a entrar para usar el dictado.");
+        return;
+      }
       const fd = new FormData();
       fd.append("file", blob, "audio.webm");
-      const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+      const res = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setAiError(data.error || "No se pudo transcribir el audio.");
+        // Si el acceso cambió en caliente, se refleja al instante en el panel.
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          void cargarUsoIA();
+        }
         return;
       }
       const text = (data.text ?? "").trim();
