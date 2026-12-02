@@ -24,6 +24,13 @@ interface EstadoIACliente {
   consumo?: any;
 }
 
+const IA_LOADING_STEPS = [
+  "Analizando tu pedido…",
+  "Seleccionando ejercicios de tu biblioteca…",
+  "Balanceando series, repes y descansos…",
+  "Armando los días de la rutina…",
+];
+
 const DIAS_SEMANA: { value: WeekDay; label: string }[] = [
   { value: "lunes", label: "Lunes" },
   { value: "martes", label: "Martes" },
@@ -228,6 +235,7 @@ export default function RutinasPage() {
   const [aiError, setAiError] = useState("");
   const [aiInfo, setAiInfo] = useState("");
   const [showAi, setShowAi] = useState(false);
+  const [aiLoadingStep, setAiLoadingStep] = useState(0);
   const [micListening, setMicListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const mediaRecRef = useRef<any>(null);
@@ -338,6 +346,12 @@ export default function RutinasPage() {
     void cargarUsoIA();
   }, [esCoach, cargarUsoIA]);
 
+  useEffect(() => {
+    if (!aiLoading) { setAiLoadingStep(0); return; }
+    const id = setInterval(() => setAiLoadingStep((s) => (s + 1) % 4), 1800);
+    return () => clearInterval(id);
+  }, [aiLoading]);
+
   const iaAcceso = iaEstado?.acceso === true;
   const iaTotal = iaEstado?.total ?? iaEstado?.generaciones_por_periodo ?? IA_GENERACIONES_POR_PERIODO;
   const iaUsadas = Math.max(0, Number(iaEstado?.usadas ?? 0));
@@ -345,7 +359,9 @@ export default function RutinasPage() {
   const iaRenovacion = iaEstado?.renovacion ?? iaEstado?.periodo_fin ?? null;
   const iaSinCreditos = iaAcceso && iaDisponibles <= 0;
   const iaPct = iaTotal > 0 ? Math.min(Math.round((iaUsadas / iaTotal) * 100), 100) : 0;
+  const iaRestantePct = 100 - iaPct;
   const fechaRenovacion = iaRenovacion ? new Date(iaRenovacion).toLocaleDateString("es-AR") : null;
+  const iaInfoEsExito = aiInfo.startsWith("Rutina generada");
 
   const generarConIA = async () => {
     if (!aiPrompt.trim() || aiLoading) return;
@@ -415,6 +431,7 @@ export default function RutinasPage() {
       }
       setDias(nuevosDias);
       const infos: string[] = [];
+      if (!data.iaFallida) infos.push("Rutina generada con Viking IA. Revisá los días y ajustá lo que necesites antes de guardar.");
       if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) infos.push(`No encontrados en tu biblioteca: ${data.noEncontrados.join(", ")}`);
       if (typeof data.aclaraciones === "string" && data.aclaraciones.trim()) infos.push(data.aclaraciones.trim());
       setAiInfo(infos.join(" · "));
@@ -907,98 +924,206 @@ export default function RutinasPage() {
             )}
 
             {esCoach && iaEstado && !iaAcceso && (
-              <div className="mb-6 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white/80">✨ Rutinas con Viking IA</p>
-                  <p className="text-[11px] text-white/40 mt-0.5">
-                    Sumá {IA_GENERACIONES_POR_PERIODO} generaciones por período como adicional opcional.
-                  </p>
+              <div className="mb-6 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br from-white/[0.05] via-white/[0.02] to-transparent p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="absolute -top-16 -right-10 h-40 w-40 rounded-full bg-accent/10 blur-3xl pointer-events-none" />
+                <div className="relative flex items-start gap-3 flex-1 min-w-0">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-accent">
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" />
+                      <circle cx="12" cy="12" r="3.2" />
+                    </svg>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">Rutinas con Viking IA</p>
+                    <p className="text-[11px] leading-relaxed text-white/45 mt-1">
+                      {iaEstado.motivo === "desactivado"
+                        ? "Tu acceso a Viking IA está desactivado. Podés habilitarlo desde planes para volver a generar rutinas con IA."
+                        : `Generá rutinas completas en segundos. Incluye ${IA_GENERACIONES_POR_PERIODO} generaciones por período y se renueva cada 30 días.`}
+                    </p>
+                  </div>
                 </div>
-                <Link href="/dashboard/planes-premium" className="btn-secondary text-xs shrink-0 text-center">
+                <Link href="/dashboard/planes-premium" className="btn-secondary relative text-xs shrink-0 text-center">
                   Sumar Viking IA
                 </Link>
               </div>
             )}
 
             {esCoach && iaEstado && iaAcceso && (
-              <div className="mb-6 glass rounded-xl border border-accent/20 p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white/80">✨ Crear rutina con IA</h3>
-                    <p className="text-[11px] text-white/40 mt-0.5">Decí qué querés en lenguaje natural y se arma con tus ejercicios cargados.</p>
-                  </div>
-                  <button type="button" onClick={() => setShowAi((v) => !v)} className="btn-ghost text-xs shrink-0" disabled={iaSinCreditos}>
-                    {showAi ? "Ocultar" : "Abrir"}
-                  </button>
-                </div>
+              <div className="mb-6 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-b from-white/[0.05] to-white/[0.015]">
+                <div className="pointer-events-none absolute -top-24 right-0 h-56 w-56 rounded-full bg-accent/[0.12] blur-[70px]" />
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/40 to-transparent" />
 
-                <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-3 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-white/60 font-medium">
-                      {iaUsadas} de {iaTotal} generaciones usadas
+                <div className="relative p-4 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-accent/25 bg-accent/[0.08] text-accent animate-ia-float">
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" />
+                        <circle cx="12" cy="12" r="3.2" />
+                      </svg>
                     </span>
-                    <span className={iaSinCreditos ? "text-red-400" : "text-accent"}>
-                      {iaDisponibles} disponible{iaDisponibles === 1 ? "" : "s"}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold tracking-tight text-white">Viking IA</h3>
+                        <span className={`badge ${iaSinCreditos ? "bg-red-500/10 text-red-400" : "bg-accent/10 text-accent"}`}>
+                          {iaSinCreditos ? "Sin usos" : iaEstado.legado ? "Prueba" : "Activo"}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-white/45">
+                        Describí lo que necesitás y armamos la rutina con tus ejercicios. Podés editarla antes de guardar.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAi((v) => !v)}
+                      disabled={iaSinCreditos}
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/70 transition-all hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {showAi ? "Cerrar" : "Abrir"}
+                      <svg className={`h-3.5 w-3.5 transition-transform duration-200 ${showAi ? "rotate-180" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M6 9l6 6 6-6" />
+                      </svg>
+                    </button>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${iaSinCreditos ? "bg-red-400" : "bg-accent"}`}
-                      style={{ width: `${iaPct}%` }}
-                    />
-                  </div>
-                  <p className="text-[10px] text-white/35">
-                    {iaSinCreditos
-                      ? `Usaste las ${iaTotal} generaciones de este período. Se renuevan con tu próximo pago confirmado.`
-                      : fechaRenovacion
-                        ? `Se renuevan el ${fechaRenovacion} con tu próximo pago.`
-                        : "Los créditos se renuevan con tu próximo pago confirmado."}
-                    {iaEstado.legado ? " · Acceso de prueba" : ""}
-                  </p>
-                </div>
 
-                {showAi && !iaSinCreditos && (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <textarea
-                        className="input !text-sm w-full resize-none pr-12"
-                        rows={3}
-                        placeholder={'Ej: "Rutina de espalda y bíceps" o "lunes pecho y tríceps, martes espalda y bíceps"'}
-                        value={aiPrompt}
-                        onChange={(e) => { setAiPrompt(e.target.value); setAiError(""); }}
-                      />
-                      <button
-                        type="button"
-                        onClick={toggleMic}
-                        disabled={transcribing}
-                        className={`absolute right-2 top-2 flex items-center justify-center w-8 h-8 rounded-lg transition-all ${micListening ? "bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse" : "bg-white/[0.06] text-white/50 hover:text-white/80 border border-white/[0.08]"} ${transcribing ? "opacity-50" : ""}`}
-                        title={micListening ? "Grabando... tocá para terminar" : "Dictar por voz"}
-                      >
-                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
-                          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                          <line x1="12" y1="19" x2="12" y2="22" />
-                          <line x1="8" y1="22" x2="16" y2="22" />
+                  <div className="mt-4 rounded-xl border border-white/[0.06] bg-black/20 p-3.5">
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-white/35">Generaciones disponibles</p>
+                        <p className="mt-1 flex items-baseline gap-1.5">
+                          <span className={`text-2xl font-semibold leading-none tabular-nums ${iaSinCreditos ? "text-red-400" : "text-white"}`}>{iaDisponibles}</span>
+                          <span className="text-xs text-white/35">de {iaTotal} en este período</span>
+                        </p>
+                      </div>
+                      <span className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 text-[10px] text-white/40">
+                        <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="4" width="18" height="18" rx="2" />
+                          <path d="M16 2v4M8 2v4M3 10h18" />
                         </svg>
-                      </button>
+                        {fechaRenovacion ? `Renueva ${fechaRenovacion}` : "Renovación automática"}
+                      </span>
                     </div>
-                    {micListening && <p className="text-[11px] text-accent">🎙️ Grabando... hablá y tocá el micrófono para terminar.</p>}
-                    {transcribing && <p className="text-[11px] text-white/40">Transcribiendo audio...</p>}
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={generarConIA}
-                        disabled={aiLoading || !aiPrompt.trim()}
-                        className="btn-primary text-sm"
-                      >
-                        {aiLoading ? "Generando..." : "Generar rutina"}
-                      </button>
-                      <span className="text-[11px] text-white/30">Usa solo ejercicios de tu biblioteca. Podés editarla antes de guardar.</span>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${iaSinCreditos ? "bg-red-400/80" : "bg-gradient-to-r from-accent-dark via-accent to-accent-light"}`}
+                        style={{ width: `${Math.max(iaSinCreditos ? 0 : iaRestantePct, 2)}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[10px]">
+                      <span className="text-white/35">{iaUsadas} de {iaTotal} usadas</span>
+                      <span className="text-white/30">{iaSinCreditos ? "Se renuevan al cumplirse el período" : "20 usos cada 30 días"}</span>
                     </div>
                   </div>
-                )}
-                {aiError && <p className="text-sm text-red-400">{aiError}</p>}
-                {aiInfo && <p className="text-xs text-amber-300/80">{aiInfo}</p>}
+
+                  {iaSinCreditos && (
+                    <div className="mt-3 flex flex-col gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-[11px] leading-relaxed text-red-300/80">
+                        Usaste todas las generaciones de este período. Podés sumar otro adicional para seguir usando Viking IA.
+                      </p>
+                      <Link href="/dashboard/planes-premium" className="btn-secondary shrink-0 text-center text-xs">
+                        Ver planes
+                      </Link>
+                    </div>
+                  )}
+
+                  {showAi && !iaSinCreditos && (
+                    <div className="mt-4 space-y-3 animate-fade-in">
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label htmlFor="ia-prompt" className="text-[11px] font-medium text-white/60">Tu pedido</label>
+                          <span className="text-[10px] text-white/25">{aiPrompt.trim() ? `${aiPrompt.trim().length} caracteres` : "Escribí o dictá"}</span>
+                        </div>
+                        <div className="relative rounded-xl border border-white/[0.08] bg-white/[0.04] transition-colors focus-within:border-accent/50 focus-within:bg-accent/[0.02]">
+                          <textarea
+                            id="ia-prompt"
+                            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-12 text-sm leading-relaxed text-white placeholder:text-white/25 focus:outline-none disabled:opacity-60"
+                            rows={4}
+                            disabled={aiLoading}
+                            placeholder={'Ej: "Rutina de espalda y bíceps para 4 días" o "lunes pecho y tríceps, martes espalda y bíceps"'}
+                            value={aiPrompt}
+                            onChange={(e) => { setAiPrompt(e.target.value); setAiError(""); }}
+                          />
+                          <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={toggleMic}
+                                disabled={transcribing || aiLoading}
+                                className={`flex items-center justify-center w-8 h-8 rounded-lg transition-all ${micListening ? "bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse" : "bg-white/[0.06] text-white/50 hover:text-white/80 border border-white/[0.08]"} ${transcribing || aiLoading ? "opacity-50" : ""}`}
+                                title={micListening ? "Grabando... tocá para terminar" : "Dictar por voz"}
+                              >
+                                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                                  <line x1="12" y1="19" x2="12" y2="22" />
+                                  <line x1="8" y1="22" x2="16" y2="22" />
+                                </svg>
+                              </button>
+                              <span className="text-[10px] text-white/30">
+                                {micListening ? "Grabando… tocá para terminar" : transcribing ? "Transcribiendo…" : "Dictar por voz"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                        <button
+                          type="button"
+                          onClick={generarConIA}
+                          disabled={aiLoading || !aiPrompt.trim()}
+                          className="btn-primary inline-flex w-full items-center justify-center gap-2 text-sm sm:w-auto"
+                        >
+                          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" />
+                            <circle cx="12" cy="12" r="3.2" />
+                          </svg>
+                          {aiLoading ? "Generando…" : "Generar rutina"}
+                        </button>
+                        <p className="flex-1 text-[11px] leading-relaxed text-white/30">
+                          Usa solo ejercicios de tu biblioteca y consume 1 generación.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {aiLoading && (
+                    <div className="mt-3 animate-fade-in rounded-xl border border-accent/20 bg-accent/[0.04] p-4">
+                      <div className="flex items-center gap-3">
+                        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-accent/30 bg-accent/10 text-accent">
+                          <span className="absolute inset-0 rounded-full border border-accent/40 animate-ia-ping" />
+                          <svg className="h-4 w-4 animate-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" />
+                            <circle cx="12" cy="12" r="3.2" />
+                          </svg>
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-white">Generando tu rutina</p>
+                          <p className="text-[11px] text-white/45">{IA_LOADING_STEPS[aiLoadingStep % IA_LOADING_STEPS.length]}</p>
+                        </div>
+                      </div>
+                      <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.08]">
+                        <div className="h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-accent to-transparent animate-ia-scan" />
+                      </div>
+                    </div>
+                  )}
+
+                  {aiError && (
+                    <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 animate-fade-in">
+                      <svg className="mt-0.5 h-4 w-4 shrink-0 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 8v5M12 16.5v.01" />
+                      </svg>
+                      <p className="text-xs leading-relaxed text-red-300/90">{aiError}</p>
+                    </div>
+                  )}
+                  {aiInfo && (
+                    <div className={`mt-3 flex items-start gap-2.5 rounded-xl p-3 animate-fade-in ${iaInfoEsExito ? "border border-accent/20 bg-accent/[0.05]" : "border border-amber-400/15 bg-amber-400/[0.05]"}`}>
+                      <svg className={`mt-0.5 h-4 w-4 shrink-0 ${iaInfoEsExito ? "text-accent" : "text-amber-300/80"}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        {iaInfoEsExito ? <><circle cx="12" cy="12" r="9" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></> : <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" /></>}
+                      </svg>
+                      <p className={`text-xs leading-relaxed ${iaInfoEsExito ? "text-accent/85" : "text-amber-200/75"}`}>{aiInfo}</p>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -12,8 +12,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-let debugRenovacion: Record<string, unknown> | null = null;
-
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
@@ -55,15 +53,15 @@ async function estadoDirecto(
   let credito: any = creditos.data;
   const vencido = !credito?.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime();
   const renovable = vencido && ["manual", "legacy", null, undefined].includes(credito?.fuente ?? null);
-  debugRenovacion = { userId, fuente: credito?.fuente ?? null, vencido, renovable, fin: credito?.periodo_fin ?? null };
   if (renovable) {
     // El permiso del admin es permanente: se renuevan 20 usos cada 30 días.
     const inicio = ahora.toISOString();
     const fin = new Date(ahora.getTime() + 30 * 86_400_000).toISOString();
+    const fuente = credito?.fuente === "legacy" ? "legacy" : "manual";
     const renovado = await client.from("ai_routine_credits").upsert(
       {
         user_id: userId,
-        fuente: credito?.fuente === "legacy" ? "legacy" : "manual",
+        fuente,
         periodo_inicio: inicio,
         periodo_fin: fin,
         total: IA_GENERACIONES_POR_PERIODO,
@@ -72,15 +70,17 @@ async function estadoDirecto(
       },
       { onConflict: "user_id" }
     );
-    debugRenovacion = { ...debugRenovacion, upsertError: renovado.error?.message ?? null };
-    credito = (
-      await client
-        .from("ai_routine_credits")
-        .select("fuente,periodo_inicio,periodo_fin,total,usadas")
-        .eq("user_id", userId)
-        .lt("periodo_inicio", futuro)
-        .maybeSingle()
-    ).data;
+    // No se vuelve a leer la fila: el GET podría devolver la respuesta anterior
+    // cacheada. Se usa el período recién escrito.
+    if (!renovado.error) {
+      credito = {
+        fuente,
+        periodo_inicio: inicio,
+        periodo_fin: fin,
+        total: IA_GENERACIONES_POR_PERIODO,
+        usadas: 0,
+      };
+    }
   }
 
   if (!credito || !credito.periodo_fin || Date.parse(String(credito.periodo_fin)) <= ahora.getTime()) {
@@ -174,8 +174,6 @@ export async function GET(req: NextRequest) {
         legado: esLegacy,
         generaciones_por_periodo: IA_GENERACIONES_POR_PERIODO,
         consumo: juntaUsos(usos),
-        iaVersion: "v7",
-        ...(req.nextUrl.searchParams.get("debug") === "ia" ? { debug: debugRenovacion } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
     );

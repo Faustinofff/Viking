@@ -136,6 +136,38 @@
   animation: spotlight-in 0.18s ease-out both;
 }
 
+/* ─── VIKING IA ───
+   Microinteracciones del generador: pulsación del halo, barrido de progreso
+   y flotación suave del ícono. Se desactivan con prefers-reduced-motion. */
+@keyframes ia-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(1.9); opacity: 0; }
+}
+.animate-ia-ping {
+  animation: ia-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes ia-scan {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(420%); }
+}
+.animate-ia-scan {
+  animation: ia-scan 1.6s ease-in-out infinite;
+}
+@keyframes ia-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+.animate-ia-float {
+  animation: ia-float 3.5s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-ia-ping,
+  .animate-ia-scan,
+  .animate-ia-float {
+    animation: none;
+  }
+}
+
 /* ─── ONBOARDING DEL COACH ───
    El objetivo queda visible y muy por encima del resto: la consigna acompaña,
    pero nunca compite con el elemento que hay que tocar. */
