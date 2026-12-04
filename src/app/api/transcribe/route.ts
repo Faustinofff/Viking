@@ -7,6 +7,8 @@ const TRANSCRIBE_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** Groq acepta hasta 25 MB; dejamos margen para no gastar ancho de banda inútil. */
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+/** Por debajo de esto no hay voz: es un click, silencio o un blob vacío. */
+const MIN_AUDIO_BYTES = 1024;
 const LIMITE_POR_MINUTO = 20;
 
 export const runtime = "nodejs";
@@ -45,6 +47,9 @@ export async function POST(req: NextRequest) {
     }
     if (file.size === 0) {
       return NextResponse.json({ error: "El audio está vacío." }, { status: 400 });
+    }
+    if (file.size < MIN_AUDIO_BYTES) {
+      return NextResponse.json({ error: "El audio es demasiado corto." }, { status: 400 });
     }
     const tipo = String(file.type ?? "");
     if (tipo && !tipo.startsWith("audio/") && !tipo.startsWith("video/")) {

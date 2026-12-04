@@ -3,15 +3,22 @@
 /**
  * Wake word local con Vosk (WASM).
  *
- * Modelo inglés pequeño 0.15 + gramática restringida. El modelo inglés
- * reconoce la pronunciación inglesa ("viking") y la española ("vaiking")
- * como el token "biking"; la gramática impide que otras palabras parecidas
- * se cuelen y el matching sólo acepta esos dos tokens exactos.
+ * Modelo inglés pequeño 0.15 SIN gramática: el modelo elige libremente entre
+ * todo su vocabulario. La gramática anterior (`["viking","biking","[unk]"]`)
+ * era la causa principal de las activaciones falsas: forzaba a cualquier
+ * conversación o ruido a decodificarse como una de esas dos palabras.
+ *
+ * Sobre la decodificación libre, la validación es estricta (ver wake-match):
+ * una única aparición de `viking`/`biking`, confianza >= 0.7, duración
+ * plausible y locución corta y aislada. Nunca se dispara con resultados
+ * parciales.
  *
  * No se usa AGC, normalización de picos, filtros ni cancelación de eco: las
  * pruebas con audio real mostraron que no mejoran y a veces degradan la
  * señal. El TTS no puede auto-disparar porque la wake se pausa antes de hablar.
  */
+
+import { evaluarResultadoWake, type PalabraVosk } from "./wake-match";
 
 export type WakeWordStatus =
   | "idle"
@@ -53,47 +60,26 @@ export interface WakeWordCallbacks {
 const MODELO_URL =
   "https://xybyaiumxzwtrhggzwon.supabase.co/storage/v1/object/public/voice-models/vosk-model-small-en-us-0.15.tar.gz";
 
-// "biking" es la interpretación acústica que hace el modelo inglés de
-// "Vaiking". La gramática evita que "vikingo", "bikini", "vinilo", etc.
-// entren como candidatos.
-const GRAMATICA = JSON.stringify(["viking", "biking", "[unk]"]);
 const SAMPLE_RATE = 16000;
 const FRAME = 2048;
 const CALIBRACION_MS = 900;
-const COOLDOWN_MS = 3000;
-const CONFIANZA_MIN = 0.45;
-const TOKENS_WAKE = new Set(["viking", "biking"]);
-
-function normToken(s: string) {
-  return String(s ?? "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
-
-function tokensDe(texto: string) {
-  return String(texto ?? "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean);
-}
-
-function tieneWake(texto: string) {
-  return tokensDe(texto).some((t) => TOKENS_WAKE.has(t));
-}
+/** Evita re-disparos por la cola del TTS o por un segundo resultado de Vosk. */
+const COOLDOWN_MS = 3500;
+/** Ventana hacia atrás para medir la energía de la locución detectada. */
+const VENTANA_ENERGIA_MS = 2200;
+/** Piso absoluto para exigir que hubo voz real y no un click. */
+const UMBRAL_ENERGIA_MIN = 0.008;
 
 function clamp(v: number, min: number, max: number) {
   return Math.min(max, Math.max(min, v));
 }
 
 type VoskModule = any;
+
+interface MuestraNivel {
+  t: number;
+  rms: number;
+}
 
 export class VikingWakeWord {
   private cb: WakeWordCallbacks;
@@ -115,6 +101,7 @@ export class VikingWakeWord {
   private calibInicio = 0;
   private ultimoRms = 0;
   private picoVoz = 0;
+  private niveles: MuestraNivel[] = [];
   private calibracion: WakeCalibration = {
     ruido: 0.002,
     umbralVoz: 0.008,
@@ -136,6 +123,15 @@ export class VikingWakeWord {
     return this.status;
   }
 
+  /** Stream crudo del micrófono, reutilizable por la captura del comando. */
+  getStream(): MediaStream | null {
+    return this.stream?.active ? this.stream : null;
+  }
+
+  getCalibration(): WakeCalibration {
+    return { ...this.calibracion };
+  }
+
   private setStatus(s: WakeWordStatus) {
     if (this.status === s) return;
     this.status = s;
@@ -144,8 +140,10 @@ export class VikingWakeWord {
 
   private emitError(msg: string) {
     if (this.destroyed) return;
+    const yaEnError = this.status === "error";
     this.setStatus("error");
-    this.cb.onError?.(msg);
+    // Evita repetir avisos y suspensiones si Vosk emite varios errores.
+    if (!yaEnError) this.cb.onError?.(msg);
   }
 
   async start(): Promise<void> {
@@ -216,6 +214,19 @@ export class VikingWakeWord {
         return;
       }
 
+      // Si el permiso se revoca en caliente, avisamos en vez de quedarnos
+      // escuchando un stream muerto. Ignoramos el `ended` de un stop propio
+      // comparando la instancia: al suspender, `this.stream` pasa a null.
+      const streamActual = this.stream;
+      streamActual?.getAudioTracks?.().forEach((track) => {
+        track.onended = () => {
+          if (this.destroyed || this.stream !== streamActual) return;
+          this.emitError(
+            "Se perdió el acceso al micrófono. Volvé a activar el asistente."
+          );
+        };
+      });
+
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!this.audioCtx || this.audioCtx.state === "closed") {
         try {
@@ -247,6 +258,7 @@ export class VikingWakeWord {
       this.picoVoz = 0;
       this.wakeConsumida = false;
       this.cooldownUntil = 0;
+      this.niveles = [];
 
       this.processor.onaudioprocess = (ev: AudioProcessingEvent) => {
         if (this.destroyed) return;
@@ -318,6 +330,10 @@ export class VikingWakeWord {
     this.ultimoRms = rms;
 
     const ahora = performance.now();
+
+    this.niveles.push({ t: ahora, rms });
+    const desde = ahora - VENTANA_ENERGIA_MS - 500;
+    while (this.niveles.length && this.niveles[0].t < desde) this.niveles.shift();
 
     if (this.calibrating) {
       this.calibFrames.push(rms);
@@ -435,12 +451,15 @@ export class VikingWakeWord {
 
   private crearReconocedor(model: any) {
     this.destruirReconocedor();
+    this.niveles = [];
 
-    const rec = new model.KaldiRecognizer(SAMPLE_RATE, GRAMATICA);
+    // Sin gramática: ver la explicación al inicio del archivo.
+    const rec = new model.KaldiRecognizer(SAMPLE_RATE);
     try {
       rec.setWords(true);
     } catch {
-      // No crítico: el matching por texto sigue funcionando.
+      // Sin palabras no podemos validar confianza/duración; igual se recibe
+      // el texto, pero la validación estricta no activará.
     }
 
     rec.on("result", (message: any) => {
@@ -454,19 +473,24 @@ export class VikingWakeWord {
       }
       const result = message?.result;
       const texto = String(result?.text ?? "").trim();
-      if (texto) this.cb.onPartial?.(texto);
+      if (!texto) return;
 
-      const palabras: any[] = Array.isArray(result?.result) ? result.result : [];
-      const porConfianza = palabras.some((w) => {
-        const token = normToken(String(w?.word ?? ""));
-        return (
-          TOKENS_WAKE.has(token) &&
-          Number(w?.conf ?? 0) >= CONFIANZA_MIN
-        );
-      });
-      const porTexto = palabras.length === 0 && tieneWake(texto);
+      const palabras: PalabraVosk[] = Array.isArray(result?.result)
+        ? result.result
+        : [];
+      const evaluacion = evaluarResultadoWake(texto, palabras);
+      if (!evaluacion.ok) {
+        if (evaluacion.motivo !== "sin_wake") {
+          console.debug(
+            "[VikingWakeWord] descartado",
+            evaluacion.motivo,
+            JSON.stringify(texto).slice(0, 120)
+          );
+        }
+        return;
+      }
 
-      if (porConfianza || porTexto) this.maybeWake(texto || "viking");
+      this.maybeWake(evaluacion.token ?? "viking", evaluacion.confianza ?? 0);
     });
 
     rec.on("partialresult", (message: any) => {
@@ -478,10 +502,10 @@ export class VikingWakeWord {
       ) {
         return;
       }
+      // Los parciales NO activan nada: son inestables y fueron la otra fuente
+      // de falsos positivos. Sólo se usan para feedback opcional.
       const partial = String(message?.result?.partial ?? "").trim();
-      if (!partial) return;
-      this.cb.onPartial?.(partial);
-      if (tieneWake(partial)) this.maybeWake(partial);
+      if (partial) this.cb.onPartial?.(partial);
     });
 
     rec.on("error", (message: any) => {
@@ -494,21 +518,38 @@ export class VikingWakeWord {
     this.recognizer = rec;
   }
 
-  private maybeWake(texto: string) {
+  private maybeWake(token: "viking" | "biking", confianza: number) {
     if (this.destroyed || this.paused || this.calibrating) return;
     if (this.wakeConsumida) return;
 
     const ahora = performance.now();
     if (ahora < this.cooldownUntil) return;
 
-    // Puerta de nivel calibrada: evita que un ruido o un click dispare la
-    // wake word, sin exigir hablar más fuerte de lo normal.
-    if (this.ultimoRms < this.calibracion.umbralVoz * 0.5) return;
-    if (!tieneWake(texto)) return;
+    // Puerta de energía: exige que en los últimos 2.2 s haya habido voz real.
+    // No exige gritar, pero sí descarta clicks, golpes y ruido de fondo.
+    const desde = ahora - VENTANA_ENERGIA_MS;
+    let pico = 0;
+    for (const muestra of this.niveles) {
+      if (muestra.t >= desde && muestra.rms > pico) pico = muestra.rms;
+    }
+    const minimo = Math.max(
+      this.calibracion.ruido * 1.5,
+      UMBRAL_ENERGIA_MIN
+    );
+    if (pico < minimo) {
+      console.debug(
+        "[VikingWakeWord] energía insuficiente",
+        pico.toFixed(4),
+        "<",
+        minimo.toFixed(4)
+      );
+      return;
+    }
 
     this.wakeConsumida = true;
     this.cooldownUntil = ahora + COOLDOWN_MS;
-    this.cb.onWake(texto.trim() || "viking");
+    console.debug("[VikingWakeWord] wake válida", token, confianza.toFixed(2));
+    this.cb.onWake(token);
   }
 
   private intentarActivar() {
@@ -520,7 +561,7 @@ export class VikingWakeWord {
   pause() {
     this.paused = true;
     // Descartamos el reconocedor para no arrastrar audio viejo ni disparar
-    // dos veces por partial + result. Se recrea al reanudar.
+    // dos veces. Se recrea al reanudar.
     this.destruirReconocedor();
     this.wakeConsumida = true;
     if (this.status !== "idle" && this.status !== "error") {
@@ -536,7 +577,8 @@ export class VikingWakeWord {
     }
     this.paused = false;
     this.wakeConsumida = false;
-    this.cooldownUntil = performance.now() + 900; // cola del TTS
+    this.cooldownUntil = performance.now() + 1000;
+    this.niveles = [];
     if (this.model && !this.recognizer) {
       this.crearReconocedor(this.model);
     }

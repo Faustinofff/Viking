@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireVikingIA } from "@/lib/ia-request";
 import { rateLimit, rateLimitKey } from "@/lib/rate-limit";
+import { evaluarComando } from "@/lib/voice/command-logic";
 
 export const runtime = "nodejs";
 
@@ -90,12 +91,23 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const mensaje = clampText(body?.mensaje, 1500);
+    const mensajeRaw = clampText(body?.mensaje, 1500);
     const historialIn = Array.isArray(body?.historial) ? body.historial : [];
 
-    if (!mensaje) {
+    if (!mensajeRaw) {
       return NextResponse.json({ error: "Falta el mensaje." }, { status: 400 });
     }
+
+    // Defensa en profundidad: aunque el cliente ya validó, nunca mandamos a
+    // Groq un fragmento sin contenido real (letras sueltas, ruido, saludo).
+    const evaluacion = evaluarComando(mensajeRaw);
+    if (!evaluacion.valido) {
+      return NextResponse.json(
+        { error: "No se recibió un pedido válido. Probá de nuevo." },
+        { status: 422 }
+      );
+    }
+    const mensaje = evaluacion.texto;
 
     const historial = historialIn
       .slice(-8)

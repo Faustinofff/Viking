@@ -5,9 +5,17 @@
  *
  * - Solo coaches con Viking IA activa (acceso fresco por heartbeat).
  * - Solo escritorio Chrome (no mobile/PWA).
- * - Wake word local "Viking" con Vosk (WASM) desde Supabase Storage.
- * - Consultas rápidas: Groq. Generación de rutinas: endpoint existente (Gemini),
- *   con 1 crédito igual que la UI.
+ * - Wake word local "Viking"/"Vaiking" con Vosk (WASM) desde Supabase Storage.
+ * - Consultas rápidas: Groq. Generación de rutinas: endpoint existente (Gemini).
+ *
+ * Máquina de estados:
+ *   esperando_wake -> saludando -> esperando_comando -> escuchando
+ *   -> transcribiendo -> procesando -> respondiendo -> esperando_wake
+ *
+ * Reglas duras:
+ * - La IA sólo se despierta con una wake validada por el motor local.
+ * - Nunca se envía a Groq un pedido sin activación válida y contenido real.
+ * - La wake se pausa antes de cualquier TTS y se reanuda al terminar.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,11 +29,15 @@ import {
   type WakeCalibration,
   type WakeLevel,
 } from "@/lib/voice/wake-word";
+import {
+  VikingCommandCapture,
+  type CommandCancelReason,
+} from "@/lib/voice/command-capture";
+import { evaluarComando } from "@/lib/voice/command-logic";
 
 const POLL_MS = 60_000;
-const MAX_GRABACION_MS = 15_000;
-const SILENCIO_MS = 1800;
-const RMS_VOZ = 0.018;
+/** Deja decaer la cola del TTS antes de abrir el micrófono o la wake word. */
+const TTS_TAIL_MS = 300;
 const CLAVE_ACTIVO = "viking-asistente-activo";
 const CLAVE_SILENCIO = "viking-asistente-silenciado";
 const CLAVE_WAKE = "viking-asistente-wake";
@@ -36,7 +48,10 @@ type Fase =
   | "calibrando"
   | "esperando_wake"
   | "saludando"
+  | "esperando_comando"
   | "escuchando"
+  | "continuando"
+  | "transcribiendo"
   | "procesando"
   | "respondiendo"
   | "generando_rutina"
@@ -57,6 +72,13 @@ interface MensajeChat {
   content: string;
 }
 
+const FASE_ESCUCHA: Fase[] = [
+  "esperando_comando",
+  "escuchando",
+  "continuando",
+  "transcribiendo",
+];
+
 function esEscritorioChrome(): boolean {
   if (typeof window === "undefined") return false;
   const ua = navigator.userAgent || "";
@@ -72,12 +94,19 @@ const TEXTO_FASE: Record<Fase, string> = {
   calibrando: "Calibrando el micrófono: estoy midiendo el ruido del ambiente…",
   esperando_wake: "Decí “Viking” o “Vaiking” para hablarme.",
   saludando: "¿Sí, entrenador?",
-  escuchando: "Te escucho…",
+  esperando_comando: "Te escucho… decí tu pedido.",
+  escuchando: "Te escucho… podés hacer una pausa, espero a que termines.",
+  continuando: "Seguí, te escucho…",
+  transcribiendo: "Revisando lo que dijiste…",
   procesando: "Pensando…",
   respondiendo: "Respondiendo…",
   generando_rutina: "Generando la rutina…",
   error: "Algo salió mal.",
 };
+
+function dormir(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
 
 function IconoOnda({ activo = false }: { activo?: boolean }) {
   return (
@@ -129,30 +158,24 @@ export default function VikingVoiceAssistant() {
   const [calibracion, setCalibracion] = useState<WakeCalibration | null>(null);
 
   const wakeRef = useRef<VikingWakeWord | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const vadRafRef = useRef<number | null>(null);
-  const vadAudioCtxRef = useRef<AudioContext | null>(null);
-  const vadSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const vadAnalyserRef = useRef<AnalyserNode | null>(null);
-  const vozDetectadaRef = useRef(false);
-  const silencioDesdeRef = useRef<number | null>(null);
-  const vadInicioRef = useRef(0);
+  const capturaRef = useRef<VikingCommandCapture | null>(null);
   const faseRef = useRef<Fase>("inactivo");
   const silencioRef = useRef(false);
   const accesoRef = useRef(false);
+  const activoRef = useRef(true);
   const wakeHabilitadaRef = useRef(false);
   const procesandoRef = useRef(false);
-  const grabandoRef = useRef(false);
+  const capturandoRef = useRef(false);
+  const turnoRef = useRef(false);
+  const sesionRef = useRef(0);
   const historialRef = useRef<MensajeChat[]>([]);
   const autoWakeIntentadoRef = useRef(false);
-  const iniciarGrabacionRef = useRef<() => Promise<void>>(async () => {});
+  const iniciarTurnoRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => { faseRef.current = fase; }, [fase]);
   useEffect(() => { silencioRef.current = silenciado; }, [silenciado]);
   useEffect(() => { wakeHabilitadaRef.current = wakeHabilitada; }, [wakeHabilitada]);
+  useEffect(() => { activoRef.current = activo; }, [activo]);
   useEffect(() => { historialRef.current = historial; }, [historial]);
 
   useEffect(() => {
@@ -224,40 +247,9 @@ export default function VikingVoiceAssistant() {
 
   useEffect(() => { accesoRef.current = acceso; }, [acceso]);
 
-  const limpiarVAD = useCallback(() => {
-    if (vadRafRef.current) { cancelAnimationFrame(vadRafRef.current); vadRafRef.current = null; }
-    try { vadSourceRef.current?.disconnect(); } catch {}
-    try { vadAnalyserRef.current?.disconnect(); } catch {}
-    vadSourceRef.current = null;
-    vadAnalyserRef.current = null;
-    const ctx = vadAudioCtxRef.current;
-    vadAudioCtxRef.current = null;
-    if (ctx && ctx.state !== "closed") { void ctx.close().catch(() => undefined); }
-    vozDetectadaRef.current = false;
-    silencioDesdeRef.current = null;
-  }, []);
-
-  const soltarMicrofono = useCallback(() => {
-    const rec = recorderRef.current;
-    if (rec) {
-      try { rec.onstop = null; rec.onerror = null; if (rec.state !== "inactive") rec.stop(); } catch {}
-    }
-    recorderRef.current = null;
-    try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
-    streamRef.current = null;
-    chunksRef.current = [];
-    grabandoRef.current = false;
-    if (stopTimerRef.current) { clearTimeout(stopTimerRef.current); stopTimerRef.current = null; }
-    limpiarVAD();
-  }, [limpiarVAD]);
-
-  const detenerEscucha = useCallback(() => {
-    const rec = recorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      try { rec.stop(); return; } catch {}
-    }
-    grabandoRef.current = false;
-    if (faseRef.current === "escuchando") setFase(wakeHabilitadaRef.current ? "esperando_wake" : "inactivo");
+  const obtenerToken = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.access_token ?? "";
   }, []);
 
   const suspenderWake = useCallback(async () => {
@@ -265,56 +257,61 @@ export default function VikingVoiceAssistant() {
   }, []);
 
   const reanudarWake = useCallback(async () => {
-    if (!wakeHabilitadaRef.current || !accesoRef.current || !activo) return;
-    if (procesandoRef.current || grabandoRef.current) return;
+    if (!wakeHabilitadaRef.current || !accesoRef.current || !activoRef.current) return;
+    if (procesandoRef.current || capturandoRef.current || turnoRef.current) return;
     try {
       await wakeRef.current?.start();
-      // start() puede volver mientras todavía calibra; en ese caso el
-      // callback onStatus se encarga de pasar a esperando_wake.
       if (wakeRef.current?.getStatus() === "listening") {
         setFase("esperando_wake");
       }
     } catch {
       // El error ya se muestra por callback del wake.
     }
-  }, [activo]);
-
-  useEffect(() => {
-    if (acceso && desktopChrome && esCoach) return;
-    soltarMicrofono();
-    cancelarHabla();
-    void suspenderWake();
-    setTranscripcion("");
-    setRespuesta("");
-    setError("");
-    setFase("inactivo");
-    setPanelAbierto(false);
-    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
-    setCalibracion(null);
-  }, [acceso, desktopChrome, esCoach, soltarMicrofono, suspenderWake]);
-
-  useEffect(() => {
-    return () => {
-      soltarMicrofono();
-      cancelarHabla();
-      void wakeRef.current?.stop();
-      wakeRef.current = null;
-    };
-  }, [soltarMicrofono]);
-
-  const obtenerToken = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    return session?.access_token ?? "";
   }, []);
+
+  const volverAEspera = useCallback(async (esperarTts = false) => {
+    if (esperarTts && !silencioRef.current) await dormir(TTS_TAIL_MS);
+    turnoRef.current = false;
+    if (!accesoRef.current || !activoRef.current) { setFase("inactivo"); return; }
+    if (procesandoRef.current || capturandoRef.current) return;
+    setFase(wakeHabilitadaRef.current ? "esperando_wake" : "inactivo");
+    await reanudarWake();
+  }, [reanudarWake]);
+
+  /** Suelta la captura actual sin procesarla (desactivar, perder acceso, desmontar). */
+  const soltarCaptura = useCallback(() => {
+    sesionRef.current++;
+    turnoRef.current = false;
+    capturandoRef.current = false;
+    const captura = capturaRef.current;
+    capturaRef.current = null;
+    try { captura?.cancelar("cancelado"); } catch {}
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+  }, []);
+
+  const transcribirBlob = useCallback(async (blob: Blob) => {
+    const token = await obtenerToken();
+    if (!token) throw new Error("Tu sesión expiró. Volvé a entrar.");
+    const fd = new FormData();
+    fd.append("file", blob, "audio.webm");
+    const res = await fetch("/api/transcribe", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) void cargarEstado();
+      throw new Error(String(data?.error ?? "No se pudo transcribir tu pedido."));
+    }
+    return String(data?.text ?? "").trim();
+  }, [cargarEstado, obtenerToken]);
 
   const hablarRespuesta = useCallback(async (texto: string) => {
     if (!texto) return;
     setFase("respondiendo");
     wakeRef.current?.pause();
     await hablar(texto, { muted: silencioRef.current });
-    // La reanudación de la wake word la decide el flujo que llama (al terminar
-    // de procesar), para no reactivarla mientras todavía hay trabajo pendiente.
-    setFase(wakeHabilitadaRef.current ? "esperando_wake" : "inactivo");
   }, []);
 
   const generarRutinaPorVoz = useCallback(async (pedido: string) => {
@@ -353,33 +350,42 @@ export default function VikingVoiceAssistant() {
     router.push("/dashboard/rutinas");
   }, [ejercicioTutoriales, ejercicios, obtenerToken, router, setVikingVoiceDraft]);
 
-  const procesarTexto = useCallback(async (texto: string) => {
-    const limpio = texto.trim();
-    if (!limpio) return;
+  const procesarComando = useCallback(async (texto: string, sesion: number) => {
+    if (sesion !== sesionRef.current || !accesoRef.current || !activoRef.current) return;
+
+    const evaluacion = evaluarComando(texto);
+    if (!evaluacion.valido) {
+      await volverAEspera();
+      return;
+    }
+
     procesandoRef.current = true;
     setError("");
-    setTranscripcion(limpio);
+    setTranscripcion(evaluacion.texto);
     setFase("procesando");
     wakeRef.current?.pause();
 
+    const mensaje = evaluacion.texto;
     const historialPrevio = historialRef.current.slice(-6);
-    const userMsg: MensajeChat = { role: "user", content: limpio };
+    const userMsg: MensajeChat = { role: "user", content: mensaje };
     const proxHistorial = [...historialRef.current, userMsg].slice(-8);
     setHistorial(proxHistorial);
 
     try {
       const token = await obtenerToken();
       if (!token) throw new Error("Tu sesión expiró. Volvé a entrar.");
+      if (sesion !== sesionRef.current || !accesoRef.current) return;
 
       const res = await fetch("/api/assistant/respond", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ mensaje: limpio, historial: historialPrevio }),
+        body: JSON.stringify({ mensaje, historial: historialPrevio }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(String(data?.error ?? "No pude responder en este momento."));
       }
+      if (sesion !== sesionRef.current || !accesoRef.current) return;
 
       const respuestaTexto = String(data?.respuesta ?? "").trim() || "Listo.";
       const intent = data?.intent === "crear_rutina" ? "crear_rutina" : "consulta";
@@ -400,12 +406,14 @@ export default function VikingVoiceAssistant() {
           return;
         }
         await hablar(respuestaTexto, { muted: silencioRef.current });
+        if (sesion !== sesionRef.current || !accesoRef.current) return;
         await generarRutinaPorVoz(pedidoRutina);
         return;
       }
 
       await hablarRespuesta(respuestaTexto);
     } catch (e: any) {
+      if (sesion !== sesionRef.current) return;
       const msg = String(e?.message ?? "No pude responder en este momento.");
       setError(msg);
       setFase("error");
@@ -413,199 +421,132 @@ export default function VikingVoiceAssistant() {
       await hablar(msg, { muted: silencioRef.current }).catch(() => undefined);
     } finally {
       procesandoRef.current = false;
-      if (wakeHabilitadaRef.current && accesoRef.current) {
-        await reanudarWake();
-      } else {
-        setFase("inactivo");
+      if (sesion === sesionRef.current && accesoRef.current) {
+        await volverAEspera(true);
       }
     }
-  }, [disponibles, generarRutinaPorVoz, hablarRespuesta, obtenerToken, reanudarWake]);
+  }, [disponibles, generarRutinaPorVoz, hablarRespuesta, obtenerToken, volverAEspera]);
 
-  const transcribirBlob = useCallback(async (blob: Blob) => {
-    setFase("procesando");
-    const token = await obtenerToken();
-    if (!token) throw new Error("Tu sesión expiró. Volvé a entrar.");
-    const fd = new FormData();
-    fd.append("file", blob, "audio.webm");
-    const res = await fetch("/api/transcribe", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: fd,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403 || res.status === 429) void cargarEstado();
-      throw new Error(String(data?.error ?? "No se pudo transcribir tu pedido."));
-    }
-    return String(data?.text ?? "").trim();
-  }, [cargarEstado, obtenerToken]);
+  const finalizarCaptura = useCallback(async (sesion: number, texto: string) => {
+    capturandoRef.current = false;
+    capturaRef.current = null;
+    if (sesion !== sesionRef.current) return;
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    await procesarComando(texto, sesion);
+  }, [procesarComando]);
 
-  const iniciarVAD = useCallback((stream: MediaStream, onSilencio: () => void) => {
-    limpiarVAD();
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = new AudioCtx();
-      vadAudioCtxRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
-      source.connect(analyser);
-      vadSourceRef.current = source;
-      vadAnalyserRef.current = analyser;
-      const data = new Uint8Array(analyser.fftSize);
-      vozDetectadaRef.current = false;
-      silencioDesdeRef.current = null;
-      vadInicioRef.current = Date.now();
+  const cancelarTurno = useCallback(async (sesion: number, _motivo: CommandCancelReason) => {
+    if (sesion !== sesionRef.current) return;
+    capturandoRef.current = false;
+    capturaRef.current = null;
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    // Silencio, saludo o cancelación: se vuelve a espera sin hablar ni llamar a IA.
+    await volverAEspera();
+  }, [volverAEspera]);
 
-      const tick = () => {
-        if (!vadAnalyserRef.current) return;
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) {
-          const v = (data[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / data.length);
-        const ahora = Date.now();
-        if (rms > RMS_VOZ) {
-          vozDetectadaRef.current = true;
-          silencioDesdeRef.current = null;
-        } else if (vozDetectadaRef.current) {
-          if (silencioDesdeRef.current == null) silencioDesdeRef.current = ahora;
-          if (ahora - silencioDesdeRef.current >= SILENCIO_MS) {
-            onSilencio();
-            return;
-          }
-        } else if (ahora - vadInicioRef.current >= 5000) {
-          // No se detectó voz tras el saludo: cortamos para no grabar silencio.
-          onSilencio();
-          return;
-        }
-        vadRafRef.current = requestAnimationFrame(tick);
-      };
-      vadRafRef.current = requestAnimationFrame(tick);
-    } catch {
-      // Si VAD falla, queda el timeout máximo.
-    }
-  }, [limpiarVAD]);
+  const iniciarTurno = useCallback(async () => {
+    if (!accesoRef.current || !activoRef.current) return;
+    if (turnoRef.current || procesandoRef.current || capturandoRef.current) return;
 
-  const iniciarGrabacionComando = useCallback(async () => {
-    if (!accesoRef.current) return;
-    wakeRef.current?.pause();
+    turnoRef.current = true;
+    const sesion = ++sesionRef.current;
+
     setError("");
     setRespuesta("");
     setTranscripcion("");
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    setPanelAbierto(true);
+
+    // Estado 2: detener el detector ANTES de que hable el asistente.
+    wakeRef.current?.pause();
     setFase("saludando");
     setDespertar(true);
     setTimeout(() => setDespertar(false), 900);
 
     try {
       await hablar("¿Sí, entrenador?", { muted: silencioRef.current });
-      if (!accesoRef.current) return;
-
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        throw new Error("Tu navegador no soporta el micrófono.");
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
-      streamRef.current = stream;
-
-      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported(t));
-      const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      chunksRef.current = [];
-      mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data); };
-      mr.onstop = async () => {
-        if (stopTimerRef.current) { clearTimeout(stopTimerRef.current); stopTimerRef.current = null; }
-        limpiarVAD();
-        recorderRef.current = null;
-        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-        if (streamRef.current === stream) streamRef.current = null;
-        const chunks = chunksRef.current;
-        chunksRef.current = [];
-        if (!chunks.length) {
-          grabandoRef.current = false;
-          setFase(wakeHabilitadaRef.current ? "esperando_wake" : "inactivo");
-          if (wakeHabilitadaRef.current) void reanudarWake();
-          return;
-        }
-        const blob = new Blob(chunks, { type: mime || "audio/webm" });
-        try {
-          const texto = await transcribirBlob(blob);
-          if (!texto) {
-            grabandoRef.current = false;
-            const msg = "No te escuché bien. Probá de nuevo.";
-            setError(msg);
-            setFase("error");
-            await hablar(msg, { muted: silencioRef.current }).catch(() => undefined);
-            if (wakeHabilitadaRef.current) await reanudarWake();
-            return;
-          }
-          grabandoRef.current = false;
-          await procesarTexto(texto);
-        } catch (e: any) {
-          grabandoRef.current = false;
-          const msg = String(e?.message ?? "No pude procesar tu pedido.");
-          setError(msg);
-          setFase("error");
-          await hablar(msg, { muted: silencioRef.current }).catch(() => undefined);
-          if (wakeHabilitadaRef.current) await reanudarWake();
-        }
-      };
-      mr.onerror = () => {
-        if (stopTimerRef.current) { clearTimeout(stopTimerRef.current); stopTimerRef.current = null; }
-        limpiarVAD();
-        recorderRef.current = null;
-        grabandoRef.current = false;
-        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-        if (streamRef.current === stream) streamRef.current = null;
-        setError("Error al grabar. Intentá de nuevo.");
-        setFase("error");
-        if (wakeHabilitadaRef.current) void reanudarWake();
-      };
-
-      recorderRef.current = mr;
-      grabandoRef.current = true;
-      mr.start();
-      setFase("escuchando");
-      iniciarVAD(stream, () => detenerEscucha());
-      stopTimerRef.current = setTimeout(() => detenerEscucha(), MAX_GRABACION_MS);
-    } catch (e: any) {
-      grabandoRef.current = false;
-      const nombre = String(e?.name ?? "");
-      if (nombre === "NotAllowedError" || nombre === "SecurityError") {
-        setError("Necesito permiso para usar el micrófono. Habilitalo desde el candado del navegador.");
-      } else if (nombre === "NotFoundError") {
-        setError("No encontramos un micrófono conectado.");
-      } else {
-        setError(String(e?.message ?? "No pude iniciar la escucha."));
-      }
-      setFase("error");
-      if (wakeHabilitadaRef.current) void reanudarWake();
+    } catch {
+      // La voz no es crítica: seguimos con la captura.
     }
-  }, [detenerEscucha, hablar, iniciarVAD, limpiarVAD, procesarTexto, reanudarWake, transcribirBlob]);
+    if (sesion !== sesionRef.current || !accesoRef.current || !activoRef.current) return;
+
+    // El micrófono es crudo (sin cancelación de eco): dejamos decaer la cola
+    // del TTS para que "¿Sí, entrenador?" no se grabe como comando.
+    await dormir(TTS_TAIL_MS);
+    if (sesion !== sesionRef.current || !accesoRef.current || !activoRef.current) return;
+
+    const stream = wakeRef.current?.getStream();
+    const cal = wakeRef.current?.getCalibration();
+    if (!stream || !cal) {
+      setError("Se perdió el acceso al micrófono. Volvé a activar el asistente.");
+      setFase("error");
+      await volverAEspera();
+      return;
+    }
+
+    // Estado 3: escuchar el comando. La captura no envía nada hasta que el
+    // entrenador habló y la frase terminó.
+    capturandoRef.current = true;
+    setFase("esperando_comando");
+
+    const captura = new VikingCommandCapture({
+      stream,
+      calibracion: cal,
+      transcribir: transcribirBlob,
+      onLevel: setNivel,
+      onState: (estadoCaptura) => {
+        if (sesion !== sesionRef.current) return;
+        if (estadoCaptura === "esperando_voz") setFase("esperando_comando");
+        else if (estadoCaptura === "escuchando") setFase("escuchando");
+        else if (estadoCaptura === "continuando") setFase("continuando");
+        else if (estadoCaptura === "transcribiendo") setFase("transcribiendo");
+      },
+      onComplete: (resultado) => {
+        void finalizarCaptura(sesion, resultado.texto);
+      },
+      onCancel: (motivo) => {
+        void cancelarTurno(sesion, motivo);
+      },
+      onError: (msg) => {
+        if (sesion === sesionRef.current) setError(msg);
+      },
+    });
+    capturaRef.current = captura;
+
+    try {
+      await captura.start();
+    } catch {
+      // El error ya se canalizó por onError/onCancel.
+    }
+  }, [cancelarTurno, finalizarCaptura, transcribirBlob, volverAEspera]);
 
   useEffect(() => {
-    iniciarGrabacionRef.current = iniciarGrabacionComando;
-  }, [iniciarGrabacionComando]);
+    iniciarTurnoRef.current = iniciarTurno;
+  }, [iniciarTurno]);
 
   const asegurarWake = useCallback(async () => {
     if (!accesoRef.current) return;
     if (!wakeRef.current) {
       wakeRef.current = new VikingWakeWord({
         onWake: () => {
-          setPanelAbierto(true);
-          void iniciarGrabacionRef.current();
+          // El motor ya validó confianza, duración y aislamiento.
+          wakeRef.current?.pause();
+          void iniciarTurnoRef.current();
         },
         onStatus: (s) => {
-          if (grabandoRef.current || procesandoRef.current) return;
+          if (turnoRef.current || capturandoRef.current || procesandoRef.current) return;
           if (s === "loading") setFase("cargando_modelo");
           else if (s === "calibrating") setFase("calibrando");
           else if (s === "listening") setFase("esperando_wake");
-          else if (s === "paused") { /* estado controlado por flujo */ }
           else if (s === "error") setFase("error");
         },
-        onError: (msg) => { setError(msg); setFase("error"); },
+        onError: (msg) => {
+          setError(msg);
+          setFase("error");
+          // Si el micrófono murió en pleno turno, no dejamos la captura viva.
+          soltarCaptura();
+          void suspenderWake();
+        },
         onLevel: (n) => setNivel(n),
         onCalibration: (c) => setCalibracion(c),
       });
@@ -614,7 +555,7 @@ export default function VikingVoiceAssistant() {
     wakeHabilitadaRef.current = true;
     try { window.localStorage.setItem(CLAVE_WAKE, "1"); } catch {}
     await wakeRef.current.start();
-  }, []);
+  }, [soltarCaptura, suspenderWake]);
 
   // Visitas posteriores: si el coach ya activó la wake word en este equipo,
   // se retoma sola (no en la primera visita, para no pedir micrófono sin gesto).
@@ -625,13 +566,40 @@ export default function VikingVoiceAssistant() {
     void asegurarWake();
   }, [desktopChrome, esCoach, acceso, activo, wakeHabilitada, asegurarWake]);
 
+  // Perder el acceso, salir de escritorio o desmontar corta todo de raíz.
+  useEffect(() => {
+    if (acceso && desktopChrome && esCoach) return;
+    soltarCaptura();
+    cancelarHabla();
+    void suspenderWake();
+    setTranscripcion("");
+    setRespuesta("");
+    setError("");
+    setFase("inactivo");
+    setPanelAbierto(false);
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    setCalibracion(null);
+  }, [acceso, desktopChrome, esCoach, soltarCaptura, suspenderWake]);
+
+  useEffect(() => {
+    return () => {
+      soltarCaptura();
+      cancelarHabla();
+      void wakeRef.current?.stop();
+      wakeRef.current = null;
+    };
+  }, [soltarCaptura]);
+
   const alternarEscuchaManual = useCallback(async () => {
-    if (["procesando", "respondiendo", "generando_rutina", "saludando", "calibrando"].includes(faseRef.current)) return;
-    if (faseRef.current === "escuchando") { detenerEscucha(); return; }
+    if (["procesando", "respondiendo", "generando_rutina", "saludando", "cargando_modelo", "calibrando"].includes(faseRef.current)) return;
+    if (FASE_ESCUCHA.includes(faseRef.current)) {
+      capturaRef.current?.terminarAhora();
+      return;
+    }
     if (!accesoRef.current) { setError("Viking IA no está disponible en este momento."); setFase("error"); return; }
     setPanelAbierto(true);
-    await iniciarGrabacionComando();
-  }, [detenerEscucha, iniciarGrabacionComando]);
+    await iniciarTurno();
+  }, [iniciarTurno]);
 
   const activarWakePorClick = useCallback(async () => {
     setPanelAbierto(true);
@@ -653,7 +621,7 @@ export default function VikingVoiceAssistant() {
   };
 
   const desactivar = () => {
-    soltarMicrofono();
+    soltarCaptura();
     cancelarHabla();
     void suspenderWake();
     setWakeHabilitada(false);
@@ -684,11 +652,12 @@ export default function VikingVoiceAssistant() {
     );
   }
 
+  const capturando = FASE_ESCUCHA.includes(fase);
   const escuchando = fase === "escuchando";
   const ocupado = ["procesando", "respondiendo", "generando_rutina", "saludando", "cargando_modelo", "calibrando"].includes(fase);
   const esperandoWake = fase === "esperando_wake";
-  const etiquetaBoton = escuchando
-    ? "Terminar y enviar"
+  const etiquetaBoton = capturando
+    ? (fase === "transcribiendo" ? "Terminar y enviar" : "Terminar y enviar")
     : fase === "cargando_modelo"
     ? "Cargando modelo…"
     : fase === "calibrando"
@@ -699,6 +668,8 @@ export default function VikingVoiceAssistant() {
     ? "Generando rutina…"
     : fase === "respondiendo"
     ? "Respondiendo…"
+    : fase === "saludando"
+    ? "Un momento…"
     : esperandoWake
     ? "Hablar ahora"
     : wakeHabilitada
@@ -712,7 +683,7 @@ export default function VikingVoiceAssistant() {
           <div className="relative flex items-center gap-3 border-b border-white/[0.06] px-4 py-3.5">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent" />
             <span className="flex h-9 w-9 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-accent">
-              <IconoOnda activo={escuchando || esperandoWake || fase === "calibrando"} />
+              <IconoOnda activo={escuchando || esperandoWake || capturando || fase === "calibrando"} />
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold tracking-wide text-white">Viking</p>
@@ -732,7 +703,7 @@ export default function VikingVoiceAssistant() {
 
           <div className="space-y-3 px-4 py-4">
             <p className="flex items-center gap-2 text-xs leading-relaxed text-white/60" aria-live="polite">
-              {(escuchando || esperandoWake || fase === "calibrando") && (
+              {(escuchando || esperandoWake || capturando || fase === "calibrando") && (
                 <span className="flex items-end gap-[2px]" aria-hidden="true">
                   {[0.4, 0.8, 0.55, 1].map((h, i) => (
                     <span key={i} className="viking-wave-bar w-[2px] rounded-full bg-accent" style={{ height: `${h * 12}px`, animationDelay: `${i * 100}ms` }} />
@@ -742,11 +713,11 @@ export default function VikingVoiceAssistant() {
               {error ? error : TEXTO_FASE[fase]}
             </p>
 
-            {wakeHabilitada && (esperandoWake || fase === "calibrando") && (
+            {wakeHabilitada && (esperandoWake || fase === "calibrando" || capturando) && (
               <div className="space-y-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                    {fase === "calibrando" ? "Calibrando micrófono" : "Nivel de micrófono"}
+                    {fase === "calibrando" ? "Calibrando micrófono" : capturando ? "Escuchando tu pedido" : "Nivel de micrófono"}
                   </p>
                   {calibracion && (
                     <span className={`text-[10px] font-medium ${calibracion.calidad === "ruidosa" ? "text-amber-300/90" : calibracion.calidad === "moderada" ? "text-yellow-200/80" : "text-emerald-300/80"}`}>
@@ -763,6 +734,8 @@ export default function VikingVoiceAssistant() {
                 <p className="text-[10px] leading-relaxed text-white/40">
                   {fase === "calibrando"
                     ? "No hace falta hablar: estoy midiendo el ruido del ambiente."
+                    : capturando
+                    ? "Podés pensar: espero hasta ~3 segundos de silencio antes de cerrar el pedido."
                     : calibracion?.mensaje ?? "Micrófono listo. Decí “Viking” o “Vaiking”."}
                 </p>
               </div>
@@ -784,17 +757,27 @@ export default function VikingVoiceAssistant() {
 
             <button
               type="button"
-              onClick={() => void (wakeHabilitada ? alternarEscuchaManual() : activarWakePorClick())}
+              onClick={() => void (wakeHabilitada || capturando ? alternarEscuchaManual() : activarWakePorClick())}
               disabled={ocupado}
               className={`group flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition-all ${
-                escuchando
+                capturando
                   ? "bg-accent/15 text-accent border border-accent/40"
                   : "bg-accent text-bg-primary border border-accent hover:bg-accent-light active:scale-[0.98]"
               } disabled:cursor-not-allowed disabled:opacity-60`}
             >
-              {escuchando || esperandoWake || fase === "calibrando" ? <IconoOnda activo={escuchando} /> : <IconoMicro muted={silenciado} />}
+              {escuchando || esperandoWake || capturando || fase === "calibrando" ? <IconoOnda activo={escuchando || capturando} /> : <IconoMicro muted={silenciado} />}
               <span>{etiquetaBoton}</span>
             </button>
+
+            {capturando && (
+              <button
+                type="button"
+                onClick={() => { soltarCaptura(); void volverAEspera(); }}
+                className="w-full rounded-2xl border border-white/[0.08] px-4 py-2 text-[11px] font-medium text-white/45 transition-colors hover:border-red-400/30 hover:bg-red-500/10 hover:text-red-300"
+              >
+                Cancelar pedido
+              </button>
+            )}
 
             {!wakeHabilitada && (
               <p className="text-center text-[10px] text-white/35">La primera activación descarga el modelo de voz (~41 MB) y pide permiso de micrófono.</p>
@@ -822,13 +805,13 @@ export default function VikingVoiceAssistant() {
         type="button"
         onClick={() => {
           if (!panelAbierto) { setPanelAbierto(true); return; }
-          if (!wakeHabilitada) { void activarWakePorClick(); return; }
+          if (!wakeHabilitada && !capturando) { void activarWakePorClick(); return; }
           void alternarEscuchaManual();
         }}
-        aria-label={escuchando ? "Terminar de escuchar" : "Abrir el asistente Viking"}
+        aria-label={capturando ? "Terminar de escuchar" : "Abrir el asistente Viking"}
         title="Asistente Viking"
         className={`relative flex h-14 w-14 items-center justify-center rounded-full border text-bg-primary shadow-glow-strong transition-transform active:scale-95 ${
-          escuchando || fase === "saludando" || fase === "respondiendo" || fase === "generando_rutina"
+          escuchando || capturando || fase === "saludando" || fase === "respondiendo" || fase === "generando_rutina"
             ? "border-accent bg-accent text-bg-primary viking-orb-listen"
             : "border-accent/40 bg-gradient-to-br from-accent-light to-accent-dark viking-orb-idle"
         } ${despertar ? "viking-wake" : ""}`}
