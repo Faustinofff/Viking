@@ -8,9 +8,9 @@
  * como el token "biking"; la gramática impide que otras palabras parecidas
  * se cuelen y el matching sólo acepta esos dos tokens exactos.
  *
- * No se usa AGC, normalización de picos ni filtros: las pruebas con audio
- * real mostraron que no mejoran y a veces degradan la señal. Se conserva
- * echoCancellation para evitar que el TTS se auto-dispare.
+ * No se usa AGC, normalización de picos, filtros ni cancelación de eco: las
+ * pruebas con audio real mostraron que no mejoran y a veces degradan la
+ * señal. El TTS no puede auto-disparar porque la wake se pausa antes de hablar.
  */
 
 export type WakeWordStatus =
@@ -181,7 +181,7 @@ export class VikingWakeWord {
       if (this.destroyed || gen !== this.generation) return;
 
       if (!this.modelPromise) {
-        this.modelPromise = Promise.resolve(this.vosk.createModel(MODELO_URL))
+        const modelPromise = Promise.resolve(this.vosk.createModel(MODELO_URL))
           .then((m: any) => {
             this.model = m;
             return m;
@@ -190,15 +190,20 @@ export class VikingWakeWord {
             this.modelPromise = null;
             throw e;
           });
+        // Evita un "unhandled rejection" mientras se espera el permiso de
+        // micrófono; el error real se propaga al await de más abajo.
+        modelPromise.catch(() => undefined);
+        this.modelPromise = modelPromise;
       }
 
       if (!this.stream || !this.stream.active) {
         this.stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            // El procesamiento agresivo de Chrome no ayudó en las pruebas:
-            // AGC y noiseSuppression deformaban la señal. EC se mantiene
-            // para que el TTS no se dispare a sí mismo.
-            echoCancellation: true,
+            // Señal cruda: en las pruebas AGC, noiseSuppression y
+            // normalización no mejoraron la detección y a veces la
+            // degradaron. La wake se pausa antes de cada TTS, así que no
+            // hace falta echoCancellation para evitar el auto-disparo.
+            echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
             channelCount: 1,
