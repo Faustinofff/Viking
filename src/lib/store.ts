@@ -658,6 +658,10 @@ interface AppState {
   // Page draft state — survives SPA navigation because Zustand store is module-singleton
   pageDrafts: Record<string, any>;
   setPageDraft: (page: string, data: any) => void;
+
+  // Draft efímero: rutina generada por el asistente de voz para abrir en el builder.
+  vikingVoiceDraft: { nombre: string; dias: DiaRutina[] } | null;
+  setVikingVoiceDraft: (draft: { nombre: string; dias: DiaRutina[] } | null) => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -2140,5 +2144,8 @@ export const useAppStore = create<AppState>((set, get) => {
     savePageDrafts(next);
     return { pageDrafts: next };
   }),
+
+  vikingVoiceDraft: null,
+  setVikingVoiceDraft: (draft) => set({ vikingVoiceDraft: draft }),
 };
 });

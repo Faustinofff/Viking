@@ -8,6 +8,7 @@ import { useCoachOnboarding } from "@/components/coach-onboarding";
 import { getCurrentWeekIndex, ejercicioWeekValue, updateWorkoutPlan, esCoachGratuito } from "@/lib/data";
 import { supabase } from "@/lib/supabase";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
+import { mapearDiasIA } from "@/lib/routine-ai";
 
 interface EstadoIACliente {
   acceso: boolean;
@@ -70,6 +71,8 @@ export default function RutinasPage() {
   const premium = useAppStore((s) => s.premium);
 
   const eliminarRutina = useAppStore((s) => s.eliminarRutina);
+  const vikingVoiceDraft = useAppStore((s) => s.vikingVoiceDraft);
+  const setVikingVoiceDraft = useAppStore((s) => s.setVikingVoiceDraft);
   const { confirm, toast, ToastUI } = useConfirmToast();
   const onboarding = useCoachOnboarding();
   const syncCoachData = useAppStore((s) => s.syncCoachData);
@@ -365,6 +368,24 @@ export default function RutinasPage() {
     return () => clearInterval(id);
   }, [aiLoading]);
 
+  useEffect(() => {
+    if (!vikingVoiceDraft) return;
+    const draftVoz = vikingVoiceDraft;
+    setVikingVoiceDraft(null);
+    setNombre((prev: string) => (prev.trim() ? prev : draftVoz.nombre));
+    setDias(draftVoz.dias);
+    setShowBuilder(true);
+    setEditandoId(null);
+    setEditandoUnassignedId(null);
+    setNoAssign(true);
+    setAlumnoIds([]);
+    setDiasPorAlumno({});
+    setDiasParaTodos("");
+    setAiError("");
+    setAiInfo("Rutina generada por el asistente de voz. Revisala y guardala cuando estés conforme.");
+    setShowAi(false);
+  }, [vikingVoiceDraft, setVikingVoiceDraft]);
+
   const iaAcceso = iaEstado?.acceso === true;
   const iaTotal = iaEstado?.total ?? iaEstado?.generaciones_por_periodo ?? IA_GENERACIONES_POR_PERIODO;
   const iaUsadas = Math.max(0, Number(iaEstado?.usadas ?? 0));
@@ -404,35 +425,11 @@ export default function RutinasPage() {
         return;
       }
 
-      const cat = new Map(ejercicios.map((e) => [e.id, e]));
-      const now = Date.now();
-      const nuevosDias: DiaRutina[] = (data.dias || []).map((d: any, di: number) => ({
-        id: `d_${now}_${di}`,
-        nombre: d.nombre || `Día ${di + 1}`,
-        diaSemana: d.diaSemana,
-        ejercicios: (d.ejercicios || []).map((ej: any, ei: number) => {
-          const base = cat.get(ej.ejercicioId);
-          if (!base) return null;
-          const s = Number(ej.series) || 4;
-          const r = Number(ej.reps) || 10;
-          const ds = Number(ej.descansoSegundos) || 120;
-          return {
-            id: `ej_${now}_${di}_${ei}`,
-            ejercicioId: base.id,
-            ejercicioNombre: base.nombre,
-            grupoMuscular: base.grupoMuscular,
-            series: s,
-            reps: r,
-            descansoSegundos: ds,
-            notas: typeof ej.notas === "string" ? ej.notas : "",
-            videoUrl: ejercicioTutoriales[base.id] ?? "",
-            seriesPorSemana: [s, s, s, s],
-            repsPorSemana: [r, r, r, r],
-            descansoPorSemana: [ds, ds, ds, ds],
-            notasPorSemana: [typeof ej.notas === "string" ? ej.notas : "", "", "", ""],
-          };
-        }).filter(Boolean),
-      })).filter((d: DiaRutina) => d.ejercicios.length > 0);
+      const nuevosDias = mapearDiasIA(
+        data.dias,
+        ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
+        ejercicioTutoriales
+      );
 
       if (nuevosDias.length === 0) {
         setAiError("No se pudo armar la rutina con los ejercicios disponibles.");
