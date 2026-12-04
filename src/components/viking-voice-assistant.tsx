@@ -16,7 +16,11 @@ import { useAppStore } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { cancelarHabla, hablar, preferirVozEspanol, soporteTTS } from "@/lib/voice/speech";
 import { mapearDiasIA } from "@/lib/routine-ai";
-import { VikingWakeWord } from "@/lib/voice/wake-word";
+import {
+  VikingWakeWord,
+  type WakeCalibration,
+  type WakeLevel,
+} from "@/lib/voice/wake-word";
 
 const POLL_MS = 60_000;
 const MAX_GRABACION_MS = 15_000;
@@ -29,6 +33,7 @@ const CLAVE_WAKE = "viking-asistente-wake";
 type Fase =
   | "inactivo"
   | "cargando_modelo"
+  | "calibrando"
   | "esperando_wake"
   | "saludando"
   | "escuchando"
@@ -64,7 +69,8 @@ function esEscritorioChrome(): boolean {
 const TEXTO_FASE: Record<Fase, string> = {
   inactivo: "Tocá el micrófono para activar la escucha de “Viking”.",
   cargando_modelo: "Cargando el modelo de voz… la primera vez puede tardar un poco.",
-  esperando_wake: "Decí “Viking” para hablarme.",
+  calibrando: "Calibrando el micrófono: estoy midiendo el ruido del ambiente…",
+  esperando_wake: "Decí “Viking” o “Vaiking” para hablarme.",
   saludando: "¿Sí, entrenador?",
   escuchando: "Te escucho…",
   procesando: "Pensando…",
@@ -119,6 +125,8 @@ export default function VikingVoiceAssistant() {
   const [respuesta, setRespuesta] = useState("");
   const [error, setError] = useState("");
   const [historial, setHistorial] = useState<MensajeChat[]>([]);
+  const [nivel, setNivel] = useState<WakeLevel>({ rms: 0, relativo: 0, calidad: "buena" });
+  const [calibracion, setCalibracion] = useState<WakeCalibration | null>(null);
 
   const wakeRef = useRef<VikingWakeWord | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -261,7 +269,11 @@ export default function VikingVoiceAssistant() {
     if (procesandoRef.current || grabandoRef.current) return;
     try {
       await wakeRef.current?.start();
-      setFase("esperando_wake");
+      // start() puede volver mientras todavía calibra; en ese caso el
+      // callback onStatus se encarga de pasar a esperando_wake.
+      if (wakeRef.current?.getStatus() === "listening") {
+        setFase("esperando_wake");
+      }
     } catch {
       // El error ya se muestra por callback del wake.
     }
@@ -277,6 +289,8 @@ export default function VikingVoiceAssistant() {
     setError("");
     setFase("inactivo");
     setPanelAbierto(false);
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    setCalibracion(null);
   }, [acceso, desktopChrome, esCoach, soltarMicrofono, suspenderWake]);
 
   useEffect(() => {
@@ -586,11 +600,14 @@ export default function VikingVoiceAssistant() {
         onStatus: (s) => {
           if (grabandoRef.current || procesandoRef.current) return;
           if (s === "loading") setFase("cargando_modelo");
+          else if (s === "calibrating") setFase("calibrando");
           else if (s === "listening") setFase("esperando_wake");
           else if (s === "paused") { /* estado controlado por flujo */ }
           else if (s === "error") setFase("error");
         },
         onError: (msg) => { setError(msg); setFase("error"); },
+        onLevel: (n) => setNivel(n),
+        onCalibration: (c) => setCalibracion(c),
       });
     }
     setWakeHabilitada(true);
@@ -609,7 +626,7 @@ export default function VikingVoiceAssistant() {
   }, [desktopChrome, esCoach, acceso, activo, wakeHabilitada, asegurarWake]);
 
   const alternarEscuchaManual = useCallback(async () => {
-    if (["procesando", "respondiendo", "generando_rutina", "saludando"].includes(faseRef.current)) return;
+    if (["procesando", "respondiendo", "generando_rutina", "saludando", "calibrando"].includes(faseRef.current)) return;
     if (faseRef.current === "escuchando") { detenerEscucha(); return; }
     if (!accesoRef.current) { setError("Viking IA no está disponible en este momento."); setFase("error"); return; }
     setPanelAbierto(true);
@@ -644,6 +661,8 @@ export default function VikingVoiceAssistant() {
     try { window.localStorage.setItem(CLAVE_WAKE, "0"); } catch {}
     setFase("inactivo");
     setPanelAbierto(false);
+    setNivel({ rms: 0, relativo: 0, calidad: "buena" });
+    setCalibracion(null);
     setActivo(false);
     try { window.localStorage.setItem(CLAVE_ACTIVO, "0"); } catch {}
   };
@@ -666,12 +685,14 @@ export default function VikingVoiceAssistant() {
   }
 
   const escuchando = fase === "escuchando";
-  const ocupado = ["procesando", "respondiendo", "generando_rutina", "saludando", "cargando_modelo"].includes(fase);
+  const ocupado = ["procesando", "respondiendo", "generando_rutina", "saludando", "cargando_modelo", "calibrando"].includes(fase);
   const esperandoWake = fase === "esperando_wake";
   const etiquetaBoton = escuchando
     ? "Terminar y enviar"
     : fase === "cargando_modelo"
     ? "Cargando modelo…"
+    : fase === "calibrando"
+    ? "Calibrando micrófono…"
     : fase === "procesando"
     ? "Pensando…"
     : fase === "generando_rutina"
@@ -691,7 +712,7 @@ export default function VikingVoiceAssistant() {
           <div className="relative flex items-center gap-3 border-b border-white/[0.06] px-4 py-3.5">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent" />
             <span className="flex h-9 w-9 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-accent">
-              <IconoOnda activo={escuchando || esperandoWake} />
+              <IconoOnda activo={escuchando || esperandoWake || fase === "calibrando"} />
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold tracking-wide text-white">Viking</p>
@@ -711,7 +732,7 @@ export default function VikingVoiceAssistant() {
 
           <div className="space-y-3 px-4 py-4">
             <p className="flex items-center gap-2 text-xs leading-relaxed text-white/60" aria-live="polite">
-              {(escuchando || esperandoWake) && (
+              {(escuchando || esperandoWake || fase === "calibrando") && (
                 <span className="flex items-end gap-[2px]" aria-hidden="true">
                   {[0.4, 0.8, 0.55, 1].map((h, i) => (
                     <span key={i} className="viking-wave-bar w-[2px] rounded-full bg-accent" style={{ height: `${h * 12}px`, animationDelay: `${i * 100}ms` }} />
@@ -720,6 +741,32 @@ export default function VikingVoiceAssistant() {
               )}
               {error ? error : TEXTO_FASE[fase]}
             </p>
+
+            {wakeHabilitada && (esperandoWake || fase === "calibrando") && (
+              <div className="space-y-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                    {fase === "calibrando" ? "Calibrando micrófono" : "Nivel de micrófono"}
+                  </p>
+                  {calibracion && (
+                    <span className={`text-[10px] font-medium ${calibracion.calidad === "ruidosa" ? "text-amber-300/90" : calibracion.calidad === "moderada" ? "text-yellow-200/80" : "text-emerald-300/80"}`}>
+                      {calibracion.calidad === "ruidosa" ? "Ruido alto" : calibracion.calidad === "moderada" ? "Ruido moderado" : "Señal buena"}
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-100 ${nivel.calidad === "ruidosa" ? "bg-amber-400" : "bg-accent"}`}
+                    style={{ width: `${Math.round(Math.min(1, Math.max(0, nivel.relativo)) * 100)}%` }}
+                  />
+                </div>
+                <p className="text-[10px] leading-relaxed text-white/40">
+                  {fase === "calibrando"
+                    ? "No hace falta hablar: estoy midiendo el ruido del ambiente."
+                    : calibracion?.mensaje ?? "Micrófono listo. Decí “Viking” o “Vaiking”."}
+                </p>
+              </div>
+            )}
 
             {transcripcion && (
               <div className="rounded-2xl border border-white/[0.07] bg-white/[0.035] px-3 py-2.5">
@@ -745,15 +792,15 @@ export default function VikingVoiceAssistant() {
                   : "bg-accent text-bg-primary border border-accent hover:bg-accent-light active:scale-[0.98]"
               } disabled:cursor-not-allowed disabled:opacity-60`}
             >
-              {escuchando || esperandoWake ? <IconoOnda activo={escuchando} /> : <IconoMicro muted={silenciado} />}
+              {escuchando || esperandoWake || fase === "calibrando" ? <IconoOnda activo={escuchando} /> : <IconoMicro muted={silenciado} />}
               <span>{etiquetaBoton}</span>
             </button>
 
             {!wakeHabilitada && (
-              <p className="text-center text-[10px] text-white/35">La primera activación descarga el modelo de voz y pide permiso de micrófono.</p>
+              <p className="text-center text-[10px] text-white/35">La primera activación descarga el modelo de voz (~41 MB) y pide permiso de micrófono.</p>
             )}
             {wakeHabilitada && esperandoWake && (
-              <p className="text-center text-[10px] text-white/35">Wake word activa: decí “Viking” o tocá el botón para hablar.</p>
+              <p className="text-center text-[10px] text-white/35">Wake word local activa: decí “Viking” o “Vaiking”, o tocá el botón para hablar.</p>
             )}
             {silenciado && (
               <p className="text-center text-[10px] text-white/35">La voz está silenciada: las respuestas se muestran en texto.</p>
