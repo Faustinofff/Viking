@@ -38,6 +38,10 @@ import { evaluarComando } from "@/lib/voice/command-logic";
 const POLL_MS = 60_000;
 /** Deja decaer la cola del TTS antes de abrir el micrófono o la wake word. */
 const TTS_TAIL_MS = 300;
+/** Espera máxima a que la página de rutinas cargue, aplique el draft y confirme. */
+const HANDOFF_TIMEOUT_MS = 12_000;
+/** Tope del request de generación (el servidor corta Gemini a los 30 s por llamada). */
+const GENERATE_TIMEOUT_MS = 90_000;
 const CLAVE_ACTIVO = "viking-asistente-activo";
 const CLAVE_SILENCIO = "viking-asistente-silenciado";
 const CLAVE_WAKE = "viking-asistente-wake";
@@ -108,6 +112,54 @@ function dormir(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+/** Idempotency key del request de generación (permite liberar si se pierde la respuesta). */
+function nuevaSolicitudId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {}
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Espera a que la página de rutinas marque el draft como aplicado (o con
+ * error). Se resuelve con `null` si vence el timeout.
+ */
+function esperarHandoff(
+  solicitudId: string,
+  timeoutMs: number
+): Promise<{ estado: "aplicado" | "error"; detalle?: string } | null> {
+  return new Promise((resolve) => {
+    let resuelto = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsub: () => void = () => {};
+
+    const terminar = (valor: { estado: "aplicado" | "error"; detalle?: string } | null) => {
+      if (resuelto) return;
+      resuelto = true;
+      if (timer) clearTimeout(timer);
+      unsub();
+      resolve(valor);
+    };
+
+    unsub = useAppStore.subscribe((state) => {
+      const h = state.vikingVoiceHandoff;
+      if (h && h.solicitudId === solicitudId) {
+        terminar({ estado: h.estado, detalle: h.detalle });
+      }
+    });
+
+    const actual = useAppStore.getState().vikingVoiceHandoff;
+    if (actual && actual.solicitudId === solicitudId) {
+      terminar({ estado: actual.estado, detalle: actual.detalle });
+      return;
+    }
+
+    timer = setTimeout(() => terminar(null), timeoutMs);
+  });
+}
+
 function IconoOnda({ activo = false }: { activo?: boolean }) {
   return (
     <span className="flex items-end gap-[3px]" aria-hidden="true">
@@ -140,6 +192,7 @@ export default function VikingVoiceAssistant() {
   const ejercicios = useAppStore((s) => s.ejercicios);
   const ejercicioTutoriales = useAppStore((s) => s.ejercicioTutoriales);
   const setVikingVoiceDraft = useAppStore((s) => s.setVikingVoiceDraft);
+  const setVikingVoiceHandoff = useAppStore((s) => s.setVikingVoiceHandoff);
   const esCoach = usuarioActual?.rol === "coach";
 
   const [desktopChrome, setDesktopChrome] = useState(false);
@@ -156,6 +209,7 @@ export default function VikingVoiceAssistant() {
   const [historial, setHistorial] = useState<MensajeChat[]>([]);
   const [nivel, setNivel] = useState<WakeLevel>({ rms: 0, relativo: 0, calidad: "buena" });
   const [calibracion, setCalibracion] = useState<WakeCalibration | null>(null);
+  const [escuchado, setEscuchado] = useState("");
 
   const wakeRef = useRef<VikingWakeWord | null>(null);
   const capturaRef = useRef<VikingCommandCapture | null>(null);
@@ -171,6 +225,8 @@ export default function VikingVoiceAssistant() {
   const historialRef = useRef<MensajeChat[]>([]);
   const autoWakeIntentadoRef = useRef(false);
   const iniciarTurnoRef = useRef<() => Promise<void>>(async () => {});
+  const ultimoParcialRef = useRef(0);
+  const ultimoReintentoErrorRef = useRef(0);
 
   useEffect(() => { faseRef.current = fase; }, [fase]);
   useEffect(() => { silencioRef.current = silenciado; }, [silenciado]);
@@ -252,6 +308,55 @@ export default function VikingVoiceAssistant() {
     return session?.access_token ?? "";
   }, []);
 
+  /** Libera una reserva que no llegó a rutina disponible. Nunca descuenta. */
+  const liberarReservaIA = useCallback(
+    async (ids: { reservaId?: string; solicitudId?: string }, token: string) => {
+      try {
+        const res = await fetch("/api/routines/generate/release", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(ids),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data?.iaCreditos) {
+          setEstado((prev) => (prev ? { ...prev, ...data.iaCreditos } : prev));
+        }
+      } catch {
+        // Sin red: la reserva vence sola a los 15 minutos sin consumir.
+      }
+    },
+    []
+  );
+
+  /** Consume la reserva sólo cuando la rutina ya está cargada en el generador. */
+  const confirmarReservaIA = useCallback(
+    async (reservaId: string, token: string): Promise<boolean> => {
+      for (let intento = 0; intento < 3; intento++) {
+        try {
+          const res = await fetch("/api/routines/generate/confirm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ reservaId }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.ok === true) {
+            if (data?.iaCreditos) {
+              setEstado((prev) => (prev ? { ...prev, ...data.iaCreditos } : prev));
+            }
+            return true;
+          }
+          // La reserva ya no existe/está liberada: no reintentar.
+          if (res.status === 409) return false;
+        } catch {
+          // Error de red: reintentamos.
+        }
+        if (intento < 2) await dormir(400 * (intento + 1));
+      }
+      return false;
+    },
+    []
+  );
+
   const suspenderWake = useCallback(async () => {
     try { await wakeRef.current?.suspend(); } catch {}
   }, []);
@@ -259,6 +364,14 @@ export default function VikingVoiceAssistant() {
   const reanudarWake = useCallback(async () => {
     if (!wakeHabilitadaRef.current || !accesoRef.current || !activoRef.current) return;
     if (procesandoRef.current || capturandoRef.current || turnoRef.current) return;
+    // Si la wake quedó en error, no reintentamos en cada tecla o click: damos
+    // 5 s de margen para evitar ráfagas de permisos/descargas. Un intento
+    // posterior (o reactivar el asistente) la recupera.
+    if (wakeRef.current?.getStatus() === "error") {
+      const ahora = performance.now();
+      if (ahora - ultimoReintentoErrorRef.current < 5000) return;
+      ultimoReintentoErrorRef.current = ahora;
+    }
     try {
       await wakeRef.current?.start();
       if (wakeRef.current?.getStatus() === "listening") {
@@ -272,10 +385,47 @@ export default function VikingVoiceAssistant() {
   const volverAEspera = useCallback(async (esperarTts = false) => {
     if (esperarTts && !silencioRef.current) await dormir(TTS_TAIL_MS);
     turnoRef.current = false;
+    setEscuchado("");
     if (!accesoRef.current || !activoRef.current) { setFase("inactivo"); return; }
     if (procesandoRef.current || capturandoRef.current) return;
     setFase(wakeHabilitadaRef.current ? "esperando_wake" : "inactivo");
     await reanudarWake();
+  }, [reanudarWake]);
+
+  // Al volver a la pestaña, el navegador puede haber suspendido el
+  // AudioContext. Reanudamos la escucha sin pedir permiso ni refrescar. No nos
+  // limitamos a la fase "esperando_wake": si la wake estaba activa y no hay un
+  // turno en curso, se reintenta igual (cubre estados intermedios y errores
+  // recuperables).
+  useEffect(() => {
+    const alVolver = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!wakeHabilitadaRef.current || !accesoRef.current || !activoRef.current) return;
+      if (turnoRef.current || procesandoRef.current || capturandoRef.current) return;
+      void reanudarWake();
+    };
+    document.addEventListener("visibilitychange", alVolver);
+    window.addEventListener("focus", alVolver);
+    return () => {
+      document.removeEventListener("visibilitychange", alVolver);
+      window.removeEventListener("focus", alVolver);
+    };
+  }, [reanudarWake]);
+
+  // Chrome puede dejar el AudioContext suspendido hasta que haya un gesto del
+  // usuario. Cualquier click o tecla reanuda el audio de la wake si hace falta.
+  useEffect(() => {
+    const alGesto = () => {
+      if (!wakeHabilitadaRef.current || !accesoRef.current || !activoRef.current) return;
+      if (turnoRef.current || procesandoRef.current || capturandoRef.current) return;
+      void reanudarWake();
+    };
+    window.addEventListener("pointerdown", alGesto, { passive: true });
+    window.addEventListener("keydown", alGesto);
+    return () => {
+      window.removeEventListener("pointerdown", alGesto);
+      window.removeEventListener("keydown", alGesto);
+    };
   }, [reanudarWake]);
 
   /** Suelta la captura actual sin procesarla (desactivar, perder acceso, desmontar). */
@@ -318,37 +468,100 @@ export default function VikingVoiceAssistant() {
     const token = await obtenerToken();
     if (!token) throw new Error("Tu sesión expiró. Volvé a entrar.");
 
+    const solicitudId = nuevaSolicitudId();
     setFase("generando_rutina");
-    setRespuesta("Generando la rutina para que la revises en el creador…");
+    setRespuesta("Generando la rutina con el generador real…");
+    setVikingVoiceHandoff(null);
 
-    const res = await fetch("/api/routines/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        prompt: pedido,
-        ejercicios: ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (data?.iaCreditos) setEstado((prev) => ({ ...(prev ?? { acceso: true }), ...data.iaCreditos }));
-      throw new Error(String(data?.error ?? "No se pudo generar la rutina."));
+    let data: any = {};
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GENERATE_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/routines/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          prompt: pedido,
+          ejercicios: ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
+          // Permite liberar la reserva aunque se pierda la respuesta por red.
+          solicitudId,
+        }),
+        signal: controller.signal,
+      });
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data?.iaCreditos) setEstado((prev) => ({ ...(prev ?? { acceso: true }), ...data.iaCreditos }));
+        throw new Error(String(data?.error ?? "No se pudo generar la rutina."));
+      }
+    } catch (e: any) {
+      // No hay rutina disponible: liberar cualquier reserva de esta solicitud.
+      await liberarReservaIA({ solicitudId }, token);
+      const detalle = String(e?.message ?? "").trim();
+      const timeout = e?.name === "AbortError";
+      const generico = !detalle || /fetch|network|load failed/i.test(detalle);
+      throw new Error(
+        timeout
+          ? "La generación tardó demasiado. No se descontó ningún intento."
+          : generico
+          ? "No pude generar la rutina. No se descontó ningún intento."
+          : detalle
+      );
+    } finally {
+      clearTimeout(timeoutId);
     }
 
-    const dias = mapearDiasIA(data?.dias, ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })), ejercicioTutoriales);
-    if (dias.length === 0) {
-      throw new Error("No pude armar la rutina con los ejercicios disponibles.");
+    // El servidor liberó la reserva y devolvió el fallback determinista:
+    // eso NO es una generación real con Gemini. No se abre ni se cobra.
+    if (data?.iaFallida) {
+      // Refuerzo idempotente por si la liberación del servidor falló.
+      await liberarReservaIA({ solicitudId }, token);
+      throw new Error(
+        `Gemini no pudo generar la rutina (${String(data?.motivoIA ?? "error")}). No se descontó ningún intento. Probá de nuevo.`
+      );
+    }
+
+    const reservaId = String(data?.reservaId ?? "").trim();
+    const catalogo = ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular }));
+    const dias = mapearDiasIA(data?.dias, catalogo, ejercicioTutoriales);
+    if (!reservaId || dias.length === 0) {
+      await liberarReservaIA({ reservaId: reservaId || undefined, solicitudId }, token);
+      throw new Error(
+        "No pude preparar la rutina con los ejercicios de tu biblioteca. No se descontó ningún intento."
+      );
     }
 
     const nombre = String(data?.nombreSugerido ?? "").trim() || "Rutina por voz";
-    setVikingVoiceDraft({ nombre, dias });
+    setVikingVoiceDraft({ nombre, dias, reservaId, solicitudId });
     setEstado((prev) => prev ? { ...prev, disponibles: Math.max(0, Number(data?.iaCreditos?.disponibles ?? prev.disponibles ?? 0)), usadas: Number(data?.iaCreditos?.usadas ?? prev.usadas ?? 0), total: Number(data?.iaCreditos?.total ?? prev.total ?? 0) } : prev);
 
-    const msg = "Listo. Armé la rutina y te la abrí en el creador para que la revises antes de guardarla.";
+    // Navegar no alcanza: esperamos a que la página aplique los días al builder
+    // y nos avise. El intento se consume recién después de esa confirmación.
+    router.push("/dashboard/rutinas");
+    const handoff = await esperarHandoff(solicitudId, HANDOFF_TIMEOUT_MS);
+    if (!handoff || handoff.estado !== "aplicado") {
+      setVikingVoiceDraft(null);
+      await liberarReservaIA({ reservaId, solicitudId }, token);
+      throw new Error(
+        handoff?.estado === "error"
+          ? `No pude abrir el creador con la rutina: ${handoff.detalle ?? "error de preparación"}. No se descontó ningún intento.`
+          : "No pude confirmar que el creador se abrió con la rutina. No se descontó ningún intento."
+      );
+    }
+
+    const consumido = await confirmarReservaIA(reservaId, token);
+    if (!consumido) {
+      // Falló el registro del consumo: se libera para no dejar saldo retenido.
+      await liberarReservaIA({ reservaId, solicitudId }, token);
+      const msg = "La rutina quedó cargada en el creador, pero no pude registrar el uso. No se descontó ningún intento; revisala y guardala.";
+      setRespuesta(msg);
+      await hablar(msg, { muted: silencioRef.current });
+      return;
+    }
+
+    const msg = "Listo. La rutina quedó cargada en el creador para que la revises antes de guardarla.";
     setRespuesta(msg);
     await hablar(msg, { muted: silencioRef.current });
-    router.push("/dashboard/rutinas");
-  }, [ejercicioTutoriales, ejercicios, obtenerToken, router, setVikingVoiceDraft]);
+  }, [ejercicioTutoriales, ejercicios, confirmarReservaIA, liberarReservaIA, obtenerToken, router, setVikingVoiceDraft, setVikingVoiceHandoff]);
 
   const procesarComando = useCallback(async (texto: string, sesion: number) => {
     if (sesion !== sesionRef.current || !accesoRef.current || !activoRef.current) return;
@@ -397,15 +610,9 @@ export default function VikingVoiceAssistant() {
       setRespuesta(respuestaTexto);
 
       if (intent === "crear_rutina" && listo && pedidoRutina) {
-        if (disponibles <= 0) {
-          const sinCred = "No tenés generaciones disponibles para crear la rutina ahora. Podés pedirme ideas o ajustes, y la rutina se genera cuando tengas créditos.";
-          const sinCredMsg: MensajeChat = { role: "assistant", content: sinCred };
-          setRespuesta(sinCred);
-          setHistorial((h) => [...h.slice(0, -1), sinCredMsg].slice(-8));
-          await hablarRespuesta(sinCred);
-          return;
-        }
-        await hablar(respuestaTexto, { muted: silencioRef.current });
+        // No repetimos la respuesta de Groq: el modelo podría afirmar que ya
+        // abrió/generó algo. Sólo afirmamos lo que el pipeline real confirme.
+        await hablar("Perfecto. Genero la rutina y la abro en el creador para que la revises.", { muted: silencioRef.current });
         if (sesion !== sesionRef.current || !accesoRef.current) return;
         await generarRutinaPorVoz(pedidoRutina);
         return;
@@ -425,7 +632,7 @@ export default function VikingVoiceAssistant() {
         await volverAEspera(true);
       }
     }
-  }, [disponibles, generarRutinaPorVoz, hablarRespuesta, obtenerToken, volverAEspera]);
+  }, [generarRutinaPorVoz, hablarRespuesta, obtenerToken, volverAEspera]);
 
   const finalizarCaptura = useCallback(async (sesion: number, texto: string) => {
     capturandoRef.current = false;
@@ -453,6 +660,7 @@ export default function VikingVoiceAssistant() {
 
     setError("");
     setRespuesta("");
+    setEscuchado("");
     setTranscripcion("");
     setNivel({ rms: 0, relativo: 0, calidad: "buena" });
     setPanelAbierto(true);
@@ -530,8 +738,27 @@ export default function VikingVoiceAssistant() {
       wakeRef.current = new VikingWakeWord({
         onWake: () => {
           // El motor ya validó confianza, duración y aislamiento.
+          setEscuchado("");
+          if (!accesoRef.current || !activoRef.current) {
+            void reanudarWake();
+            return;
+          }
+          if (turnoRef.current || procesandoRef.current || capturandoRef.current) {
+            // Ya hay un turno en curso: no abrimos otro ni dejamos la wake
+            // muda. El turno en curso la reanudará al terminar.
+            wakeRef.current?.pause();
+            return;
+          }
           wakeRef.current?.pause();
-          void iniciarTurnoRef.current();
+          void iniciarTurnoRef.current()
+            .catch(() => undefined)
+            .finally(() => {
+              // Si el turno no llegó a arrancar (acceso perdido, error
+              // inesperado), la wake no puede quedar pausada para siempre.
+              if (!turnoRef.current && !procesandoRef.current && !capturandoRef.current) {
+                void reanudarWake();
+              }
+            });
         },
         onStatus: (s) => {
           if (turnoRef.current || capturandoRef.current || procesandoRef.current) return;
@@ -549,13 +776,21 @@ export default function VikingVoiceAssistant() {
         },
         onLevel: (n) => setNivel(n),
         onCalibration: (c) => setCalibracion(c),
+        onPartial: (p) => {
+          // Diagnóstico visible: qué está entendiendo Vosk. Se limita la
+          // frecuencia para no re-renderizar en cada parcial.
+          const ahora = performance.now();
+          if (ahora - ultimoParcialRef.current < 150) return;
+          ultimoParcialRef.current = ahora;
+          setEscuchado(p.slice(-80));
+        },
       });
     }
     setWakeHabilitada(true);
     wakeHabilitadaRef.current = true;
     try { window.localStorage.setItem(CLAVE_WAKE, "1"); } catch {}
     await wakeRef.current.start();
-  }, [soltarCaptura, suspenderWake]);
+  }, [reanudarWake, soltarCaptura, suspenderWake]);
 
   // Visitas posteriores: si el coach ya activó la wake word en este equipo,
   // se retoma sola (no en la primera visita, para no pedir micrófono sin gesto).
@@ -579,6 +814,7 @@ export default function VikingVoiceAssistant() {
     setPanelAbierto(false);
     setNivel({ rms: 0, relativo: 0, calidad: "buena" });
     setCalibracion(null);
+    setEscuchado("");
   }, [acceso, desktopChrome, esCoach, soltarCaptura, suspenderWake]);
 
   useEffect(() => {
@@ -631,6 +867,7 @@ export default function VikingVoiceAssistant() {
     setPanelAbierto(false);
     setNivel({ rms: 0, relativo: 0, calidad: "buena" });
     setCalibracion(null);
+    setEscuchado("");
     setActivo(false);
     try { window.localStorage.setItem(CLAVE_ACTIVO, "0"); } catch {}
   };
@@ -738,6 +975,11 @@ export default function VikingVoiceAssistant() {
                     ? "Podés pensar: espero hasta ~3 segundos de silencio antes de cerrar el pedido."
                     : calibracion?.mensaje ?? "Micrófono listo. Decí “Viking” o “Vaiking”."}
                 </p>
+                {esperandoWake && escuchado && (
+                  <p className="truncate text-[10px] leading-relaxed text-accent/70" title={escuchado}>
+                    Escuché: “{escuchado}”
+                  </p>
+                )}
               </div>
             )}
 

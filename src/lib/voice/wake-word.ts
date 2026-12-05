@@ -9,16 +9,21 @@
  * conversación o ruido a decodificarse como una de esas dos palabras.
  *
  * Sobre la decodificación libre, la validación es estricta (ver wake-match):
- * una única aparición de `viking`/`biking`, confianza >= 0.7, duración
- * plausible y locución corta y aislada. Nunca se dispara con resultados
- * parciales.
+ * una única aparición de `viking`/`biking` al inicio, confianza >= 0.45,
+ * duración plausible y locución corta. Los parciales sólo activan cuando la
+ * transcripción es exactamente la wake y se sostiene en el tiempo; nunca una
+ * frase que la contiene en el medio.
  *
  * No se usa AGC, normalización de picos, filtros ni cancelación de eco: las
  * pruebas con audio real mostraron que no mejoran y a veces degradan la
  * señal. El TTS no puede auto-disparar porque la wake se pausa antes de hablar.
  */
 
-import { evaluarResultadoWake, type PalabraVosk } from "./wake-match";
+import {
+  evaluarResultadoWake,
+  evaluarTextoParcialWake,
+  type PalabraVosk,
+} from "./wake-match";
 
 export type WakeWordStatus =
   | "idle"
@@ -64,11 +69,21 @@ const SAMPLE_RATE = 16000;
 const FRAME = 2048;
 const CALIBRACION_MS = 900;
 /** Evita re-disparos por la cola del TTS o por un segundo resultado de Vosk. */
-const COOLDOWN_MS = 3500;
+const COOLDOWN_MS = 3000;
 /** Ventana hacia atrás para medir la energía de la locución detectada. */
-const VENTANA_ENERGIA_MS = 2200;
-/** Piso absoluto para exigir que hubo voz real y no un click. */
-const UMBRAL_ENERGIA_MIN = 0.008;
+const VENTANA_ENERGIA_MS = 2000;
+/**
+ * Piso absoluto para exigir que hubo voz real y no un click. Se calibró con
+ * voz normal/baja: 0.004 todavía descartaba micrófonos con ganancia baja, así
+ * que se bajó a 0.0015. El ruido ambiente se sigue exigiendo por encima de la
+ * calibración (ver `maybeWake`).
+ */
+const UMBRAL_ENERGIA_MIN = 0.0015;
+/** Si el grafo deja de entregar frames, se intenta reactivar el audio. */
+const WATCHDOG_MS = 2000;
+const SIN_FRAMES_MS = 4000;
+/** Cuánto debe sostenerse un parcial exactamente igual a la wake. */
+const PARCIAL_ESTABLE_MS = 260;
 
 function clamp(v: number, min: number, max: number) {
   return Math.min(max, Math.max(min, v));
@@ -96,6 +111,10 @@ export class VikingWakeWord {
   private destroyed = false;
   private wakeConsumida = false;
   private cooldownUntil = 0;
+  /** Seguimiento del parcial que podría ser sólo la wake. */
+  private parcialWakeToken: string | null = null;
+  private parcialWakeDesde = 0;
+  private parcialWakeHits = 0;
   private calibrating = false;
   private calibFrames: number[] = [];
   private calibInicio = 0;
@@ -111,6 +130,8 @@ export class VikingWakeWord {
   };
   private ultimoNivelEmitido = 0;
   private ultimaCalibEmitida = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  private ultimoFrameEn = 0;
   private startPromise: Promise<void> | null = null;
   private generation = 0;
   private vosk: VoskModule | null = null;
@@ -148,6 +169,12 @@ export class VikingWakeWord {
 
   async start(): Promise<void> {
     if (this.destroyed) return;
+    // Si la pestaña estuvo en segundo plano, el AudioContext puede quedar
+    // suspendido aunque el estado siga en "listening". Reanudarlo acá evita
+    // que la wake deje de responder sin necesidad de refrescar la página.
+    if (this.audioCtx?.state === "suspended") {
+      await this.audioCtx.resume().catch(() => undefined);
+    }
     if (this.status === "listening" || this.status === "calibrating") return;
     // Tras un pause() el modelo y el grafo siguen vivos: reanudar sin
     // reconstruir el modelo ni volver a pedir permiso.
@@ -155,6 +182,7 @@ export class VikingWakeWord {
       this.status === "paused" &&
       this.model &&
       this.audioCtx &&
+      this.audioCtx.state !== "closed" &&
       this.stream?.active
     ) {
       this.resume();
@@ -259,6 +287,7 @@ export class VikingWakeWord {
       this.wakeConsumida = false;
       this.cooldownUntil = 0;
       this.niveles = [];
+      this.resetParcialWake();
 
       this.processor.onaudioprocess = (ev: AudioProcessingEvent) => {
         if (this.destroyed) return;
@@ -268,6 +297,9 @@ export class VikingWakeWord {
       this.source.connect(this.processor);
       this.processor.connect(this.gain);
       this.gain.connect(this.audioCtx.destination);
+
+      this.ultimoFrameEn = performance.now();
+      this.iniciarWatchdog();
 
       this.setStatus("calibrating");
       this.emitCalibracion(true);
@@ -295,6 +327,7 @@ export class VikingWakeWord {
       this.intentarActivar();
     } catch (e: any) {
       console.error("[VikingWakeWord] start error", e);
+      this.detenerWatchdog();
       this.destruirReconocedor();
       this.teardownGraph();
       this.liberarStream();
@@ -323,6 +356,7 @@ export class VikingWakeWord {
 
   private procesarFrame(input: Float32Array) {
     if (this.destroyed || !input.length) return;
+    this.ultimoFrameEn = performance.now();
 
     let sum = 0;
     for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
@@ -452,14 +486,15 @@ export class VikingWakeWord {
   private crearReconocedor(model: any) {
     this.destruirReconocedor();
     this.niveles = [];
+    this.resetParcialWake();
 
     // Sin gramática: ver la explicación al inicio del archivo.
     const rec = new model.KaldiRecognizer(SAMPLE_RATE);
     try {
       rec.setWords(true);
     } catch {
-      // Sin palabras no podemos validar confianza/duración; igual se recibe
-      // el texto, pero la validación estricta no activará.
+      // Sin palabras no podemos medir confianza/duración: wake-match valida
+      // por texto y sólo acepta si la wake cierra la locución.
     }
 
     rec.on("result", (message: any) => {
@@ -474,19 +509,21 @@ export class VikingWakeWord {
       const result = message?.result;
       const texto = String(result?.text ?? "").trim();
       if (!texto) return;
+      this.resetParcialWake();
 
       const palabras: PalabraVosk[] = Array.isArray(result?.result)
         ? result.result
         : [];
       const evaluacion = evaluarResultadoWake(texto, palabras);
+      // Se registran TODOS los finales (aceptados y rechazados) para poder
+      // diagnosticar qué escucha Vosk con el micrófono real. `console.debug`
+      // sólo aparece con el nivel detallado activo.
+      console.debug(
+        "[VikingWakeWord] final",
+        evaluacion.ok ? "OK" : evaluacion.motivo,
+        JSON.stringify(texto).slice(0, 160)
+      );
       if (!evaluacion.ok) {
-        if (evaluacion.motivo !== "sin_wake") {
-          console.debug(
-            "[VikingWakeWord] descartado",
-            evaluacion.motivo,
-            JSON.stringify(texto).slice(0, 120)
-          );
-        }
         return;
       }
 
@@ -502,10 +539,37 @@ export class VikingWakeWord {
       ) {
         return;
       }
-      // Los parciales NO activan nada: son inestables y fueron la otra fuente
-      // de falsos positivos. Sólo se usan para feedback opcional.
       const partial = String(message?.result?.partial ?? "").trim();
       if (partial) this.cb.onPartial?.(partial);
+
+      // Activación temprana y acotada: sólo si el parcial ES la wake (con
+      // muletillas opcionales) y todavía no apareció el pedido. Así no se
+      // pierde el caso "Viking, generame..." y no se dispara por una frase
+      // ambiental que contiene la palabra en el medio.
+      const evaluacion = evaluarTextoParcialWake(partial);
+      if (!evaluacion.ok || !evaluacion.token) {
+        this.resetParcialWake();
+        return;
+      }
+
+      const ahora = performance.now();
+      // Exigimos que la wake se sostenga como último token durante un margen
+      // real: un parcial fugaz de "viking" dentro de una conversación no
+      // alcanza. Si deja de ser exactamente la wake, el reset lo descarta.
+      if (this.parcialWakeToken !== evaluacion.token) {
+        this.parcialWakeToken = evaluacion.token;
+        this.parcialWakeHits = 1;
+        this.parcialWakeDesde = ahora;
+        return;
+      }
+      this.parcialWakeHits++;
+      if (
+        this.parcialWakeHits >= 2 &&
+        ahora - this.parcialWakeDesde >= PARCIAL_ESTABLE_MS
+      ) {
+        this.resetParcialWake();
+        this.maybeWake(evaluacion.token, 0.45);
+      }
     });
 
     rec.on("error", (message: any) => {
@@ -518,14 +582,14 @@ export class VikingWakeWord {
     this.recognizer = rec;
   }
 
-  private maybeWake(token: "viking" | "biking", confianza: number) {
+  private maybeWake(token: string, confianza: number) {
     if (this.destroyed || this.paused || this.calibrating) return;
     if (this.wakeConsumida) return;
 
     const ahora = performance.now();
     if (ahora < this.cooldownUntil) return;
 
-    // Puerta de energía: exige que en los últimos 2.2 s haya habido voz real.
+    // Puerta de energía: exige que en los últimos 2 s haya habido voz real.
     // No exige gritar, pero sí descarta clicks, golpes y ruido de fondo.
     const desde = ahora - VENTANA_ENERGIA_MS;
     let pico = 0;
@@ -533,7 +597,7 @@ export class VikingWakeWord {
       if (muestra.t >= desde && muestra.rms > pico) pico = muestra.rms;
     }
     const minimo = Math.max(
-      this.calibracion.ruido * 1.5,
+      this.calibracion.ruido * 1.15,
       UMBRAL_ENERGIA_MIN
     );
     if (pico < minimo) {
@@ -558,11 +622,52 @@ export class VikingWakeWord {
     this.setStatus("listening");
   }
 
+  /**
+   * Vigila que el AudioContext siga corriendo y entregando frames. Chrome
+   * suspende el contexto al ocultar la pestaña o después de algunos TTS; sin
+   * esto la wake queda "escuchando" pero sorda hasta refrescar la página.
+   */
+  private iniciarWatchdog() {
+    if (this.watchdog || this.destroyed) return;
+    this.watchdog = setInterval(() => {
+      if (this.destroyed || this.paused || this.calibrating) return;
+      const ctx = this.audioCtx;
+      if (!ctx || ctx.state === "closed") return;
+
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => undefined);
+        return;
+      }
+
+      const ahora = performance.now();
+      if (
+        this.ultimoFrameEn > 0 &&
+        ahora - this.ultimoFrameEn > SIN_FRAMES_MS
+      ) {
+        // El contexto dice "running" pero el grafo no entrega audio. Se
+        // registra y se reintenta; el próximo gesto del usuario también
+        // fuerza la reanudación desde el componente.
+        console.debug(
+          "[VikingWakeWord] sin frames de audio, reactivando contexto"
+        );
+        this.ultimoFrameEn = ahora;
+        void ctx.resume().catch(() => undefined);
+      }
+    }, WATCHDOG_MS);
+  }
+
+  private detenerWatchdog() {
+    if (!this.watchdog) return;
+    clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
   pause() {
     this.paused = true;
     // Descartamos el reconocedor para no arrastrar audio viejo ni disparar
     // dos veces. Se recrea al reanudar.
     this.destruirReconocedor();
+    this.resetParcialWake();
     this.wakeConsumida = true;
     if (this.status !== "idle" && this.status !== "error") {
       this.setStatus("paused");
@@ -575,14 +680,28 @@ export class VikingWakeWord {
       void this.start();
       return;
     }
+    if (this.audioCtx.state === "suspended") {
+      void this.audioCtx.resume().catch(() => undefined);
+    }
     this.paused = false;
     this.wakeConsumida = false;
-    this.cooldownUntil = performance.now() + 1000;
+    // Cooldown corto: deja decaer la cola del TTS sin bloquear la siguiente
+    // activación cuando el coach vuelve a decir "Viking" enseguida.
+    this.cooldownUntil = performance.now() + 500;
     this.niveles = [];
+    this.ultimoFrameEn = performance.now();
+    this.resetParcialWake();
+    this.iniciarWatchdog();
     if (this.model && !this.recognizer) {
       this.crearReconocedor(this.model);
     }
     if (this.recognizer && !this.calibrating) this.setStatus("listening");
+  }
+
+  private resetParcialWake() {
+    this.parcialWakeToken = null;
+    this.parcialWakeHits = 0;
+    this.parcialWakeDesde = 0;
   }
 
   private destruirReconocedor() {
@@ -608,6 +727,7 @@ export class VikingWakeWord {
     this.generation++;
     this.destroyed = true;
     this.paused = true;
+    this.detenerWatchdog();
     this.teardownGraph();
     this.destruirReconocedor();
     this.liberarStream();
@@ -641,6 +761,7 @@ export class VikingWakeWord {
   async suspend() {
     this.generation++;
     this.paused = true;
+    this.detenerWatchdog();
     this.teardownGraph();
     this.destruirReconocedor();
     this.liberarStream();

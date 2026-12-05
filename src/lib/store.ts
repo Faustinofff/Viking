@@ -529,6 +529,26 @@ const INITIAL_REDES: Red[] = [];
 
 // ─── Store ──────────────────────────────────────────────────
 
+/**
+ * Handoff verificable del asistente de voz al creador de rutinas.
+ *
+ * `reservaId` identifica la reserva de intento que el backend creó al generar.
+ * El consumo recién se confirma cuando la página de rutinas aplicó los días al
+ * builder y marcó el handoff como `aplicado`.
+ */
+export interface VikingVoiceDraft {
+  nombre: string;
+  dias: DiaRutina[];
+  reservaId: string;
+  solicitudId: string;
+}
+
+export interface VikingVoiceHandoff {
+  solicitudId: string;
+  estado: "aplicado" | "error";
+  detalle?: string;
+}
+
 interface AppState {
   // Auth
   usuarioActual: Usuario | null;
@@ -660,8 +680,10 @@ interface AppState {
   setPageDraft: (page: string, data: any) => void;
 
   // Draft efímero: rutina generada por el asistente de voz para abrir en el builder.
-  vikingVoiceDraft: { nombre: string; dias: DiaRutina[] } | null;
-  setVikingVoiceDraft: (draft: { nombre: string; dias: DiaRutina[] } | null) => void;
+  vikingVoiceDraft: VikingVoiceDraft | null;
+  setVikingVoiceDraft: (draft: VikingVoiceDraft | null) => void;
+  vikingVoiceHandoff: VikingVoiceHandoff | null;
+  setVikingVoiceHandoff: (handoff: VikingVoiceHandoff | null) => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -2147,5 +2169,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   vikingVoiceDraft: null,
   setVikingVoiceDraft: (draft) => set({ vikingVoiceDraft: draft }),
+  vikingVoiceHandoff: null,
+  setVikingVoiceHandoff: (handoff) => set({ vikingVoiceHandoff: handoff }),
 };
 });

@@ -32,6 +32,23 @@ const IA_LOADING_STEPS = [
   "Armando los días de la rutina…",
 ];
 
+/** Idempotency key del request de generación (permite liberar si se pierde la respuesta). */
+function nuevaSolicitudId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {}
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function dormir(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/** Tope del request de generación (el servidor corta Gemini a los 30 s por llamada). */
+const GENERATE_TIMEOUT_MS = 90_000;
+
 const DIAS_SEMANA: { value: WeekDay; label: string }[] = [
   { value: "lunes", label: "Lunes" },
   { value: "martes", label: "Martes" },
@@ -73,6 +90,7 @@ export default function RutinasPage() {
   const eliminarRutina = useAppStore((s) => s.eliminarRutina);
   const vikingVoiceDraft = useAppStore((s) => s.vikingVoiceDraft);
   const setVikingVoiceDraft = useAppStore((s) => s.setVikingVoiceDraft);
+  const setVikingVoiceHandoff = useAppStore((s) => s.setVikingVoiceHandoff);
   const { confirm, toast, ToastUI } = useConfirmToast();
   const onboarding = useCoachOnboarding();
   const syncCoachData = useAppStore((s) => s.syncCoachData);
@@ -362,6 +380,57 @@ export default function RutinasPage() {
     void cargarUsoIA();
   }, [esCoach, cargarUsoIA]);
 
+  /** Libera una reserva que no llegó a rutina disponible. Nunca descuenta. */
+  const liberarReservaIA = useCallback(
+    async (ids: { reservaId?: string; solicitudId?: string }, token: string) => {
+      try {
+        const res = await fetch("/api/routines/generate/release", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(ids),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data?.iaCreditos) {
+          setIaEstado((prev) => (prev ? { ...prev, ...data.iaCreditos } : prev));
+        }
+        return data;
+      } catch {
+        // Sin red: la reserva vence sola a los 15 minutos sin consumir.
+        return null;
+      }
+    },
+    []
+  );
+
+  /** Consume la reserva sólo cuando la rutina ya está cargada en el builder. */
+  const confirmarReservaIA = useCallback(
+    async (reservaId: string, token: string): Promise<boolean> => {
+      for (let intento = 0; intento < 3; intento++) {
+        try {
+          const res = await fetch("/api/routines/generate/confirm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ reservaId }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.ok === true) {
+            if (data?.iaCreditos) {
+              setIaEstado((prev) => (prev ? { ...prev, ...data.iaCreditos } : prev));
+            }
+            return true;
+          }
+          // La reserva ya no existe/está liberada: no reintentar.
+          if (res.status === 409) return false;
+        } catch {
+          // Error de red: reintentamos.
+        }
+        if (intento < 2) await dormir(400 * (intento + 1));
+      }
+      return false;
+    },
+    []
+  );
+
   useEffect(() => {
     if (!aiLoading) { setAiLoadingStep(0); return; }
     const id = setInterval(() => setAiLoadingStep((s) => (s + 1) % 4), 1800);
@@ -372,6 +441,23 @@ export default function RutinasPage() {
     if (!vikingVoiceDraft) return;
     const draftVoz = vikingVoiceDraft;
     setVikingVoiceDraft(null);
+
+    const solicitudId = draftVoz.solicitudId;
+    const diasValidos = Array.isArray(draftVoz.dias) && draftVoz.dias.length > 0;
+    if (!diasValidos) {
+      if (solicitudId) {
+        setVikingVoiceHandoff({
+          solicitudId,
+          estado: "error",
+          detalle: "La rutina llegó sin días válidos.",
+        });
+      }
+      setAiError(
+        "No pude abrir la rutina generada por voz. No se descontó ningún intento."
+      );
+      return;
+    }
+
     setNombre((prev: string) => (prev.trim() ? prev : draftVoz.nombre));
     setDias(draftVoz.dias);
     setShowBuilder(true);
@@ -384,7 +470,12 @@ export default function RutinasPage() {
     setAiError("");
     setAiInfo("Rutina generada por el asistente de voz. Revisala y guardala cuando estés conforme.");
     setShowAi(false);
-  }, [vikingVoiceDraft, setVikingVoiceDraft]);
+
+    // El asistente espera esta señal para confirmar el consumo del intento.
+    if (solicitudId) {
+      setVikingVoiceHandoff({ solicitudId, estado: "aplicado" });
+    }
+  }, [vikingVoiceDraft, setVikingVoiceDraft, setVikingVoiceHandoff]);
 
   const iaAcceso = iaEstado?.acceso === true;
   const iaTotal = iaEstado?.total ?? iaEstado?.generaciones_por_periodo ?? IA_GENERACIONES_POR_PERIODO;
@@ -402,37 +493,88 @@ export default function RutinasPage() {
     setAiLoading(true);
     setAiError("");
     setAiInfo("");
+    const solicitudId = nuevaSolicitudId();
+    let reservaId = "";
+
     try {
       const token = await tokenSupabase();
       if (!token) throw new Error("Sesión expirada. Volvé a entrar.");
-      const res = await fetch("/api/routines/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          prompt: aiPrompt.trim(),
-          ejercicios: ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (data?.iaCreditos) {
-          setIaEstado((prev) => ({ ...(prev ?? { acceso: false }), ...data.iaCreditos }));
+
+      let data: any = {};
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), GENERATE_TIMEOUT_MS);
+      try {
+        const res = await fetch("/api/routines/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            prompt: aiPrompt.trim(),
+            ejercicios: ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
+            solicitudId,
+          }),
+          signal: controller.signal,
+        });
+        data = await res.json().catch(() => ({}));
+        reservaId = String(data?.reservaId ?? "").trim();
+        if (!res.ok) {
+          // El servidor ya libera la reserva en sus fallos. No liberamos por
+          // nuestra cuenta para no tocar una solicitud que siga en proceso.
+          if (data?.iaCreditos) {
+            setIaEstado((prev) => ({ ...(prev ?? { acceso: false }), ...data.iaCreditos }));
+          }
+          setAiError(data.error || "No se pudo generar la rutina.");
+          if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) {
+            setAiInfo(`No encontrados: ${data.noEncontrados.join(", ")}`);
+          }
+          return;
         }
-        setAiError(data.error || "No se pudo generar la rutina.");
-        if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) {
-          setAiInfo(`No encontrados: ${data.noEncontrados.join(", ")}`);
+      } catch (e: any) {
+        // Se perdió la respuesta (red o timeout). El servidor pudo haber
+        // reservado: liberamos por la idempotency key para no retener el intento.
+        await liberarReservaIA({ reservaId: reservaId || undefined, solicitudId }, token);
+        const detalle = String(e?.message ?? "").trim();
+        setAiError(
+          e?.name === "AbortError"
+            ? "La generación tardó demasiado. No se descontó ningún intento."
+            : !detalle || /fetch|network|load failed/i.test(detalle)
+            ? "No se pudo completar la generación. No se descontó ningún intento."
+            : detalle
+        );
+        return;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      const catalogo = ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular }));
+      const nuevosDias = mapearDiasIA(data.dias, catalogo, ejercicioTutoriales);
+
+      // Gemini falló: el servidor ya liberó la reserva y devolvió el fallback
+      // determinista. Se muestra como respaldo, pero NO se consume el intento.
+      if (data?.iaFallida) {
+        // Refuerzo idempotente por si la liberación del servidor falló.
+        await liberarReservaIA({ solicitudId }, token);
+        if (nuevosDias.length > 0) {
+          if (!nombre.trim() && typeof data.nombreSugerido === "string" && data.nombreSugerido.trim()) {
+            setNombre(data.nombreSugerido.trim());
+          }
+          setDias(nuevosDias);
+          setAiError(`Gemini no pudo generar la rutina (${data.motivoIA ?? "error"}). Se armó una rutina automática: no la cuentes como una prueba de IA.`);
+          const avisos: string[] = [];
+          if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) avisos.push(`No encontrados en tu biblioteca: ${data.noEncontrados.join(", ")}`);
+          if (typeof data.aclaraciones === "string" && data.aclaraciones.trim()) avisos.push(data.aclaraciones.trim());
+          setAiInfo(avisos.join(" · "));
+          setShowAi(true);
+        } else {
+          setAiError(`Gemini no pudo generar la rutina (${data.motivoIA ?? "error"}). No se descontó ningún intento. Probá de nuevo.`);
         }
+        await cargarUsoIA();
         return;
       }
 
-      const nuevosDias = mapearDiasIA(
-        data.dias,
-        ejercicios.map((e) => ({ id: e.id, nombre: e.nombre, grupoMuscular: e.grupoMuscular })),
-        ejercicioTutoriales
-      );
-
       if (nuevosDias.length === 0) {
-        setAiError("No se pudo armar la rutina con los ejercicios disponibles.");
+        // No llegó a quedar disponible en el builder: liberar sin consumir.
+        await liberarReservaIA({ reservaId: reservaId || undefined, solicitudId }, token);
+        setAiError("No se pudo armar la rutina con los ejercicios disponibles. No se descontó ningún intento.");
         return;
       }
 
@@ -440,30 +582,30 @@ export default function RutinasPage() {
         setNombre(data.nombreSugerido.trim());
       }
       setDias(nuevosDias);
-      const infos: string[] = [];
-      if (!data.iaFallida) infos.push("Rutina generada con Viking IA. Revisá los días y ajustá lo que necesites antes de guardar.");
+      const infos: string[] = ["Rutina generada con Viking IA. Revisá los días y ajustá lo que necesites antes de guardar."];
       if (Array.isArray(data.noEncontrados) && data.noEncontrados.length) infos.push(`No encontrados en tu biblioteca: ${data.noEncontrados.join(", ")}`);
       if (typeof data.aclaraciones === "string" && data.aclaraciones.trim()) infos.push(data.aclaraciones.trim());
       setAiInfo(infos.join(" · "));
-      if (data.iaFallida) {
-        setAiError(`Gemini no pudo generar la rutina (${data.motivoIA ?? "error"}). Se armó una rutina automática: no la cuentes como una prueba de IA.`);
-        setShowAi(true);
-      } else {
-        setShowAi(false);
-      }
-      try {
-        if (data?.iaCreditos) {
-          setIaEstado((prev) => ({ ...(prev ?? { acceso: true }), ...data.iaCreditos }));
-        } else {
-          await cargarUsoIA();
+      setShowAi(false);
+
+      // La rutina ya está aplicada al builder: recién ahora se consume el intento.
+      if (reservaId) {
+        const consumido = await confirmarReservaIA(reservaId, token);
+        if (!consumido) {
+          await liberarReservaIA({ reservaId, solicitudId }, token);
+          setAiInfo(
+            "La rutina quedó cargada en el creador, pero no se pudo confirmar el descuento del intento. Revisá tu saldo antes de continuar."
+          );
         }
-      } catch {
-        // El consumo también queda en los logs del servidor.
+      } else {
+        // Respuesta de una versión anterior sin reserva: refrescamos el saldo real.
+        await cargarUsoIA();
       }
     } catch (e: any) {
       setAiError(e?.message || "Error al generar la rutina.");
+    } finally {
+      setAiLoading(false);
     }
-    setAiLoading(false);
   };
 
   const handleSave = async () => {

@@ -5,7 +5,6 @@ import { registrarUsoIA, type UsoIA } from "@/lib/ai-usage";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import {
   asegurarAccesoLegacyIA,
-  consumirIARutinas,
   esErrorFuncionFaltante,
   getIAAdminClient,
   liberarIARutinas,
@@ -860,6 +859,7 @@ export async function POST(req: NextRequest) {
   let clienteIA: ReturnType<typeof getServiceClient> = null;
   let reservaIAId: string | null = null;
   let reservaResuelta = false;
+  let estadoReserva: EstadoIARutinas | null = null;
   try {
     const auth = req.headers.get("authorization") ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
@@ -952,10 +952,51 @@ export async function POST(req: NextRequest) {
     }
 
     // Una generación lógica del entrenador = máximo 2 llamadas: original + una reparación.
-    const generacionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    // Si el cliente manda un `solicitudId` estable, se usa como idempotency key
+    // para que un reintento de red no cree otra reserva.
+    const solicitudIdRaw = String(body?.solicitudId ?? "").trim();
+    const solicitudIdValida = /^[A-Za-z0-9._:-]{6,120}$/.test(solicitudIdRaw);
+    const generacionId = solicitudIdValida
+      ? solicitudIdRaw
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    if (solicitudIdValida) {
+      const { data: existente } = await clienteIA
+        .from("ai_routine_reservations")
+        .select("id,estado,expires_at")
+        .eq("user_id", usuario.id)
+        .eq("generacion_id", generacionId)
+        .in("estado", ["reservada", "usada"])
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existente) {
+        if (existente.estado === "usada") {
+          return NextResponse.json(
+            {
+              error:
+                "Esta solicitud ya fue procesada. No se descontó otro intento.",
+              codigo: "solicitud_duplicada",
+            },
+            { status: 409 }
+          );
+        }
+        const vence = Date.parse(String(existente.expires_at ?? ""));
+        if (Number.isFinite(vence) && vence > Date.now()) {
+          return NextResponse.json(
+            {
+              error: "Esta solicitud ya está en proceso. Esperá un momento.",
+              codigo: "solicitud_en_proceso",
+            },
+            { status: 409 }
+          );
+        }
+      }
+    }
 
     // Reserva atómica ANTES de llamar al proveedor. Si falla la generación,
-    // la reserva se libera y no consume crédito.
+    // la reserva se libera y no consume crédito. El consumo definitivo NO se
+    // hace acá: lo confirma el cliente cuando la rutina quedó disponible.
     try {
       const reserva = await reservarIARutinas(clienteIA, usuario.id, generacionId);
       if (!reserva.ok) {
@@ -969,6 +1010,7 @@ export async function POST(req: NextRequest) {
         );
       }
       reservaIAId = reserva.reservaId;
+      estadoReserva = reserva.estado;
     } catch (e) {
       if (esErrorFuncionFaltante(e)) {
         return NextResponse.json(
@@ -1097,12 +1139,16 @@ Respuesta:
 
     if (exitosa && routineFinal) {
       await persistirLlamadas(usuario.id, generacionId, llamadas, exitosa, "");
-      let creditos: EstadoIARutinas | null = null;
-      if (reservaIAId && clienteIA) {
-        creditos = await consumirIARutinas(clienteIA, usuario.id, reservaIAId);
-        reservaResuelta = true;
-      }
-      return NextResponse.json({ ...routineFinal, ...(creditos ? { iaCreditos: creditos } : {}) });
+
+      // La reserva queda viva y se devuelve al cliente. El consumo se confirma
+      // recién cuando la rutina se cargó en el generador (confirm endpoint);
+      // si el cliente no la aplica, la reserva se libera o vence sin gastar.
+      reservaResuelta = true;
+      return NextResponse.json({
+        ...routineFinal,
+        ...(reservaIAId ? { reservaId: reservaIAId } : {}),
+        ...(estadoReserva ? { iaCreditos: estadoReserva } : {}),
+      });
     }
 
     // Registramos el consumo real de TODAS las llamadas, aunque la generación haya fallado.
