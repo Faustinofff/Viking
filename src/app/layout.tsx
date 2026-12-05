@@ -63,6 +63,10 @@ try{
   if(document.cookie.indexOf('viking_uid=')===-1){return;}
   if((sessionStorage.getItem('viking_ssr_reloaded')||'0')==='1'){return;}
   sessionStorage.setItem('viking_ssr_reloaded','1');
+  // Esta carga se va a recargar al instante (relod de branding SSR): la
+  // marcamos como "desechable" para que el Pixel NO dispare PageView acá.
+  // La variable es por-documento: la carga recargada (real) sí dispara.
+  window.__vikingSkipPixel = true;
   location.replace(location.href);
 }catch(e){}
 })();`,
@@ -127,7 +131,17 @@ t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', '1103556165749547');
-fbq('track', 'PageView');`,
+(function(){
+  // Disparar PageView UNA vez por carga real. Se omiten las cargas no
+  // visitadas:
+  //   1) recarga de branding SSR (misma URL, carga desechable);
+  //   2) rebote técnico del OAuth de Google (vuelve a /login con token/code).
+  if(window.__vikingSkipPixel) return;
+  var p=window.location.pathname, h=window.location.hash||'', q=window.location.search||'';
+  var esRetornoOAuth=p==='/login' && (/(^|[#&])(access_token|refresh_token|error)=/.test(h) || /(^|[?&])code=/.test(q));
+  if(esRetornoOAuth) return;
+  fbq('track', 'PageView');
+})();`,
           }}
         />
         <noscript>
