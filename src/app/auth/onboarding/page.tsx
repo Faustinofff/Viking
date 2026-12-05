@@ -5,6 +5,7 @@ import { useAppStore } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { getCurrentUser } from "@/lib/auth";
 import { createProfile, saveStudentWeight, saveStudentPhone } from "@/lib/data";
+import { trackCompleteRegistration } from "@/lib/meta-pixel";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -41,6 +42,9 @@ export default function OnboardingPage() {
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
       await supabase.auth.updateUser({ data: { nombre, rol } });
       await createProfile(u.id, u.email ?? "", nombre, rol);
+      // Se dispara SOLO si createProfile terminó sin error (registro exitoso).
+      // El helper decide si es un alta nueva y evita duplicados (idempotente).
+      trackCompleteRegistration(u);
 
       if (phone) {
         try { await saveStudentPhone(u.id, phone); } catch {}
@@ -73,6 +77,8 @@ export default function OnboardingPage() {
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
       await supabase.auth.updateUser({ data: { nombre, rol: rolGuardado } });
       await createProfile(u.id, u.email ?? "", nombre, rolGuardado);
+      // Disparar DESPUÉS de confirmar el perfil (registro exitoso).
+      trackCompleteRegistration(u);
 
       try { await saveStudentWeight(u.id, pesoNum); } catch {}
       if (telefono.trim()) {

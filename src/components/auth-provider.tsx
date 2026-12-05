@@ -44,14 +44,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const user = await getCurrentUser();
       if (user) {
         setUidCookie(user.id);
-        if (!isAdmin(user.email)) {
-          const reloaded = (() => { try { return sessionStorage.getItem("viking_ssr_reloaded") === "1"; } catch { return true; } })();
-          if (!reloaded && !pathname.startsWith("/auth/")) {
-            try { sessionStorage.setItem("viking_ssr_reloaded", "1"); } catch {}
-            window.location.replace(pathname + window.location.search);
-            return;
-          }
-        }
         const meta = user.user_metadata as Record<string, string> || {};
         const nombre = meta.nombre ?? meta.full_name ?? user.email?.split("@")[0] ?? "";
         const rol = meta.rol as "coach" | "alumno" | undefined;
@@ -106,7 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               // Ya está dentro del app logueada (p.ej. en el medio de un entreno):
               // NO navegar ni recargar. supabase emite SIGNED_IN en cada vuelta al
               // foreground; recargar aquí descarta la sesión activa. El reload SSR
-              // de branding ya lo gestiona init() una vez por pestaña.
+              // de branding lo gestiona el script del layout raíz una vez por pestaña.
               return;
             }
             const lastPath = loadLastPath();
