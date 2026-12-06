@@ -6,6 +6,7 @@ import { getCurrentUser, onAuthStateChange, setUidCookie, clearUidCookie } from 
 import { createProfile, getProfile } from "@/lib/data";
 import { isAdmin } from "@/lib/admin";
 import { trackLogin } from "@/lib/telemetry";
+import { installMetaPixelFlush } from "@/lib/meta-pixel";
 import AppLoader from "@/components/app-loader";
 
 const STORAGE_LAST_PATH = "viking_last_path";
@@ -38,6 +39,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       saveLastPath(currentFullPath());
     }
   }, [pathname, loading]);
+
+  // Reintenta CompleteRegistration si quedó pendiente porque el Pixel no había
+  // cargado. No interactúa con sesión, redirects ni navegación.
+  useEffect(() => {
+    installMetaPixelFlush();
+  }, []);
 
   useEffect(() => {
     const init = async () => {

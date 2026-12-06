@@ -40,11 +40,15 @@ export default function OnboardingPage() {
     setError("");
     try {
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
-      await supabase.auth.updateUser({ data: { nombre, rol } });
+      // 1) Crear el perfil PRIMERO: si falla, no se persiste el rol y la
+      //    persona puede reintentar el onboarding (no se pierde el registro).
       await createProfile(u.id, u.email ?? "", nombre, rol);
-      // Se dispara SOLO si createProfile terminó sin error (registro exitoso).
-      // El helper decide si es un alta nueva y evita duplicados (idempotente).
-      trackCompleteRegistration(u);
+      // 2) Persistir el rol en Supabase Auth: desde acá el usuario deja de ser
+      //    "registro nuevo" para siempre (marcador server-side, no localStorage).
+      await supabase.auth.updateUser({ data: { nombre, rol } });
+      // 3) Recién con el perfil creado se dispara el evento. Se pasa el `u`
+      //    capturado ANTES de updateUser (sin rol): esa es la señal de alta.
+      await trackCompleteRegistration(u);
 
       if (phone) {
         try { await saveStudentPhone(u.id, phone); } catch {}
@@ -75,10 +79,11 @@ export default function OnboardingPage() {
     try {
       const u = user;
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
-      await supabase.auth.updateUser({ data: { nombre, rol: rolGuardado } });
+      // Perfil primero; si falla, no se persiste el rol y se puede reintentar.
       await createProfile(u.id, u.email ?? "", nombre, rolGuardado);
-      // Disparar DESPUÉS de confirmar el perfil (registro exitoso).
-      trackCompleteRegistration(u);
+      await supabase.auth.updateUser({ data: { nombre, rol: rolGuardado } });
+      // `u` es el snapshot previo a updateUser (sin rol) => alta nueva.
+      await trackCompleteRegistration(u);
 
       try { await saveStudentWeight(u.id, pesoNum); } catch {}
       if (telefono.trim()) {
