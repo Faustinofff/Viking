@@ -8,11 +8,12 @@
  * era la causa principal de las activaciones falsas: forzaba a cualquier
  * conversación o ruido a decodificarse como una de esas dos palabras.
  *
- * Sobre la decodificación libre, la validación es estricta (ver wake-match):
- * una única aparición de `viking`/`biking` al inicio, confianza >= 0.45,
- * duración plausible y locución corta. Los parciales sólo activan cuando la
- * transcripción es exactamente la wake y se sostiene en el tiempo; nunca una
- * frase que la contiene en el medio.
+ * Sobre la decodificación libre, la validación es estricta pero tolerante con
+ * las confusiones reales del modelo (ver wake-match): acepta `viking`,
+ * `vaiking`, `biking` y variantes fonéticas acotadas como `making`, `miking` o
+ * `baking`, siempre al inicio, con confianza/duración plausibles y locución
+ * corta. Los parciales activan cuando la variante está aislada o seguida de un
+ * pedido de rutina claro; nunca una frase común que la contiene en el medio.
  *
  * No se usa AGC, normalización de picos, filtros ni cancelación de eco: las
  * pruebas con audio real mostraron que no mejoran y a veces degradan la
