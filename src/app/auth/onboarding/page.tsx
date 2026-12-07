@@ -5,7 +5,7 @@ import { useAppStore } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { getCurrentUser } from "@/lib/auth";
 import { createProfile, saveStudentWeight, saveStudentPhone } from "@/lib/data";
-import { trackCompleteRegistration } from "@/lib/meta-pixel";
+import { trackCompleteRegistration, type TrackResult } from "@/lib/meta-pixel";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -40,15 +40,27 @@ export default function OnboardingPage() {
     setError("");
     try {
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
-      // 1) Crear el perfil PRIMERO: si falla, no se persiste el rol y la
+      // 1) Crear el perfil PRIMERO: si falla, no se persiste nada más y la
       //    persona puede reintentar el onboarding (no se pierde el registro).
       await createProfile(u.id, u.email ?? "", nombre, rol);
-      // 2) Persistir el rol en Supabase Auth: desde acá el usuario deja de ser
-      //    "registro nuevo" para siempre (marcador server-side, no localStorage).
-      await supabase.auth.updateUser({ data: { nombre, rol } });
-      // 3) Recién con el perfil creado se dispara el evento. Se pasa el `u`
-      //    capturado ANTES de updateUser (sin rol): esa es la señal de alta.
-      await trackCompleteRegistration(u);
+      // 2) Con el perfil creado, intentar el evento. Se pasa el `u` capturado
+      //    ANTES de updateUser (snapshot con `created_at` y sin el rol nuevo).
+      //    El helper nunca rechaza y jamás debe impedir guardar el rol.
+      const cr = await trackCompleteRegistration(u).catch(
+        (): TrackResult => ({ sent: false, reason: "fbq-error" })
+      );
+      // 3) Persistir rol (routing) y, SOLO si el Pixel aceptó el evento, el
+      //    marcador de idempotencia `meta_cr_sent_at`. Si no se encoló, no se
+      //    marca: así puede reintentarse y no se pierde.
+      await supabase.auth.updateUser({
+        data: {
+          nombre,
+          rol,
+          ...(cr.sent
+            ? { meta_cr_sent_at: new Date(cr.sentAt ?? Date.now()).toISOString() }
+            : {}),
+        },
+      });
 
       if (phone) {
         try { await saveStudentPhone(u.id, phone); } catch {}
@@ -81,9 +93,21 @@ export default function OnboardingPage() {
       const nombre = (u.user_metadata?.full_name as string) ?? u.email?.split("@")[0] ?? "Usuario";
       // Perfil primero; si falla, no se persiste el rol y se puede reintentar.
       await createProfile(u.id, u.email ?? "", nombre, rolGuardado);
-      await supabase.auth.updateUser({ data: { nombre, rol: rolGuardado } });
-      // `u` es el snapshot previo a updateUser (sin rol) => alta nueva.
-      await trackCompleteRegistration(u);
+      // `u` es el snapshot previo a updateUser (con `created_at`): la decisión
+      // de registro nuevo se toma con ese snapshot, no con el rol nuevo.
+      // El helper nunca rechaza y jamás debe impedir guardar el rol.
+      const cr = await trackCompleteRegistration(u).catch(
+        (): TrackResult => ({ sent: false, reason: "fbq-error" })
+      );
+      await supabase.auth.updateUser({
+        data: {
+          nombre,
+          rol: rolGuardado,
+          ...(cr.sent
+            ? { meta_cr_sent_at: new Date(cr.sentAt ?? Date.now()).toISOString() }
+            : {}),
+        },
+      });
 
       try { await saveStudentWeight(u.id, pesoNum); } catch {}
       if (telefono.trim()) {
