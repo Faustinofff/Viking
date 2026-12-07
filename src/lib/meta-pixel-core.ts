@@ -17,9 +17,15 @@
  * que escriba roles: el rol lo escribe la app en el onboarding.
  *
  * NUEVO CRITERIO:
- *   - `meta_cr_sent_at` (en user_metadata) = el evento YA se encoló. Es el
- *     único marcador de idempotencia real. Se escribe SÓLO después de que el
- *     Pixel aceptó el evento.
+ *   - `meta_cr_dispatched_at` (en user_metadata) = el evento fue ENTREGADO A LA
+ *     LIBRERÍA REAL de Meta (el `fbq` con `callMethod`, no el stub). NO prueba
+ *     que Meta lo haya recibido ni procesado; desde el navegador eso no puede
+ *     garantizarse. Es un marcador de idempotencia del despacho, no de entrega.
+ *   - `meta_cr_sent_at`: marcador LEGADO de versiones anteriores. Se sigue
+ *     respetando para no re-disparar automáticamente eventos históricos, pero
+ *     no se escribe y NO se interpreta como confirmación de Meta. La
+ *     recuperación manual (gated por `viking_meta_debug=1`) puede ignorarlo con
+ *     confirmación explícita del riesgo de duplicación.
  *   - `created_at` reciente = la identidad de Auth es nueva. Si es nueva, se
  *     envía aunque ya exista `rol`/perfil (caso del usuario real).
  *   - Sin `rol` = primera vez que completa onboarding (aunque `created_at`
@@ -39,7 +45,7 @@ export type CrReason =
   | "new-registration"
   | "no-user"
   | "no-user-id"
-  | "already-sent"
+  | "already-dispatched"
   | "existing-user-has-role";
 
 export type CrDecision = {
@@ -65,10 +71,35 @@ export function hasRoleMetadata(user: MetaUserLike | null | undefined): boolean 
   return typeof rol === "string" && rol.trim().length > 0;
 }
 
-/** `true` si CompleteRegistration ya fue encolado para este usuario. */
-export function hasSentMarker(user: MetaUserLike | null | undefined): boolean {
-  const sentAt = user?.user_metadata?.meta_cr_sent_at;
-  return typeof sentAt === "string" && sentAt.trim().length > 0;
+function hasNonEmptyMetadataString(
+  user: MetaUserLike | null | undefined,
+  key: string
+): boolean {
+  const value = user?.user_metadata?.[key];
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * `true` si el evento ya fue despachado a la librería REAL de Meta. Repetimos:
+ * esto NO confirma recepción por Meta; sólo evita volver a llamar a `fbq` en
+ * este navegador/sesión de usuario.
+ */
+export function hasDispatchedMarker(user: MetaUserLike | null | undefined): boolean {
+  return hasNonEmptyMetadataString(user, "meta_cr_dispatched_at");
+}
+
+/**
+ * Marcador legado (`meta_cr_sent_at`) de versiones que confundían el stub con
+ * la librería real. Se respeta para no re-disparar usuarios históricos de
+ * forma automática, pero no se escribe ni se usa como prueba de recepción.
+ */
+export function hasLegacySentMarker(user: MetaUserLike | null | undefined): boolean {
+  return hasNonEmptyMetadataString(user, "meta_cr_sent_at");
+}
+
+/** Cualquiera de los marcadores de despacho (actual o legado). */
+export function hasAnyDispatchMarker(user: MetaUserLike | null | undefined): boolean {
+  return hasDispatchedMarker(user) || hasLegacySentMarker(user);
 }
 
 /** `true` si la identidad de Auth fue creada dentro de la ventana. */
@@ -99,9 +130,14 @@ export function decideCompleteRegistration(
   if (!user.id) {
     return { shouldSend: false, isNewRegistration: false, reason: "no-user-id" };
   }
-  // Idempotencia real: ya se encoló una vez.
-  if (hasSentMarker(user)) {
-    return { shouldSend: false, isNewRegistration: false, reason: "already-sent" };
+  // Idempotencia local/servidor: ya se despachó una vez (marcador actual o
+  // legado). No se re-dispara automáticamente; la recuperación es manual.
+  if (hasAnyDispatchMarker(user)) {
+    return {
+      shouldSend: false,
+      isNewRegistration: false,
+      reason: "already-dispatched",
+    };
   }
   // Identidad nueva: enviar aunque ya exista rol/perfil (recupera envíos
   // fallidos de intentos previos de onboarding).
@@ -121,9 +157,10 @@ export function decideCompleteRegistration(
 }
 
 /**
- * Valida un `eventID` guardado localmente para poder reutilizarlo. Reutilizar
- * el mismo `eventID` permite reintentar sin duplicar: Meta deduplica por
- * `eventID` (si el primer intento sí llegó, el reintento se descarta).
+ * Valida un `eventID` guardado localmente para poder reutilizarlo. Mantener el
+ * mismo ID entre reintentos evita generar identidades nuevas y permite una
+ * futura deduplicación Pixel <-> Conversions API; NO evita por sí solo dos
+ * eventos de navegador (ver `completeRegistrationEventId`).
  */
 export function isReusableEventId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 100;
@@ -143,7 +180,7 @@ export function isReusableEventId(value: unknown): value is string {
  *
  * Por eso la prevención de duplicados browser-browser NO puede depender de este
  * ID: se garantiza con Web Locks + el registro `SENT` local + el marcador
- * server-side `meta_cr_sent_at`. Este ID sólo aporta estabilidad entre
+ * server-side `meta_cr_dispatched_at`. Este ID sólo aporta estabilidad entre
  * reintentos y pestañas cuando el lock/registro local no está disponible.
  */
 export function completeRegistrationEventId(userId: string): string {

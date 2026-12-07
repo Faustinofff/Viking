@@ -4,12 +4,50 @@ import { useRouter, usePathname } from "next/navigation";
 import { useAppStore } from "@/lib/store";
 import { getCurrentUser, onAuthStateChange, setUidCookie, clearUidCookie } from "@/lib/auth";
 import { createProfile, getProfile } from "@/lib/data";
+import { supabase } from "@/lib/supabase";
 import { isAdmin } from "@/lib/admin";
 import { trackLogin } from "@/lib/telemetry";
-import { installMetaPixelFlush } from "@/lib/meta-pixel";
+import {
+  installMetaPixelFlush,
+  installMetaPixelDebugTools,
+  onMetaPixelDispatch,
+  waitForMetaPixelDispatch,
+} from "@/lib/meta-pixel";
 import AppLoader from "@/components/app-loader";
 
 const STORAGE_LAST_PATH = "viking_last_path";
+
+/**
+ * Persiste el marcador de despacho server-side cuando un flush en background
+ * despacha CompleteRegistration. Es best-effort: el marcador local ya evita
+ * duplicados en este navegador. NO confirma recepción por Meta.
+ */
+async function persistMetaDispatchedAt(
+  userId: string,
+  dispatchedAt: number
+): Promise<void> {
+  try {
+    const user = await getCurrentUser();
+    if (!user || user.id !== userId) return;
+    const existing = user.user_metadata?.meta_cr_dispatched_at;
+    if (typeof existing === "string" && existing.trim().length > 0) return;
+    await supabase.auth.updateUser({
+      data: { meta_cr_dispatched_at: new Date(dispatchedAt).toISOString() },
+    });
+  } catch {
+    // Best-effort: un fallo de red/metadatos no rompe la app.
+  }
+}
+
+/**
+ * Navegación dura con guarda de Pixel. `window.location.replace` destruye el
+ * documento; si hay un CompleteRegistration en curso, eso podría cortar la
+ * entrega a `fbevents.js`. La espera es acotada: la navegación siempre ocurre.
+ */
+async function hardNavigate(target: string): Promise<void> {
+  await waitForMetaPixelDispatch();
+  if (typeof window !== "undefined") window.location.replace(target);
+}
 
 function saveLastPath(path: string) {
   if (typeof window === "undefined") return;
@@ -41,9 +79,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [pathname, loading]);
 
   // Reintenta CompleteRegistration si quedó pendiente porque el Pixel no había
-  // cargado. No interactúa con sesión, redirects ni navegación.
+  // cargado. No interactúa con sesión, redirects ni navegación. Las herramientas
+  // de recuperación manual sólo se exponen si viking_meta_debug === "1".
   useEffect(() => {
     installMetaPixelFlush();
+    installMetaPixelDebugTools();
+  }, []);
+
+  // Si un flush en background despacha CompleteRegistration, persistimos el
+  // marcador server-side (sólo para el usuario logueado actual).
+  useEffect(() => {
+    return onMetaPixelDispatch((userId, dispatchedAt) => {
+      void persistMetaDispatchedAt(userId, dispatchedAt);
+    });
   }, []);
 
   useEffect(() => {
@@ -95,7 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           trackLogin();
           if (isAdmin(user.email)) {
             if (window.location.pathname !== "/admin") {
-              window.setTimeout(() => { window.location.replace("/admin"); }, 50);
+              window.setTimeout(() => { void hardNavigate("/admin"); }, 50);
             }
           } else {
             const section = rol === "coach" ? "/dashboard" : "/alumno";
@@ -112,8 +160,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const target = lastPath && lastPath.startsWith(section) ? lastPath : section;
             // Recarga completa: garantiza que el servidor (SSR) renderice la
             // cookie viking_uid y el branding PWA en el HTML del primer paint
-            // (iOS toma el nombre de la app de ese HTML original).
-            window.setTimeout(() => { window.location.replace(target); }, 50);
+            // (iOS toma el nombre de la app de ese HTML original). Si hay un
+            // CompleteRegistration en curso, espera acotada antes de destruir
+            // el documento.
+            window.setTimeout(() => { void hardNavigate(target); }, 50);
           }
         } else {
           router.replace("/auth/onboarding");

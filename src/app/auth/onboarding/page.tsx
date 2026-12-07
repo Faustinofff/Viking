@@ -47,17 +47,21 @@ export default function OnboardingPage() {
       //    ANTES de updateUser (snapshot con `created_at` y sin el rol nuevo).
       //    El helper nunca rechaza y jamás debe impedir guardar el rol.
       const cr = await trackCompleteRegistration(u).catch(
-        (): TrackResult => ({ sent: false, reason: "fbq-error" })
+        (): TrackResult => ({ dispatched: false, reason: "fbq-error" })
       );
-      // 3) Persistir rol (routing) y, SOLO si el Pixel aceptó el evento, el
-      //    marcador de idempotencia `meta_cr_sent_at`. Si no se encoló, no se
-      //    marca: así puede reintentarse y no se pierde.
+      // 3) Persistir rol (routing) y, SOLO si el evento fue despachado a la
+      //    librería REAL, `meta_cr_dispatched_at`. Esto NO confirma recepción
+      //    por Meta; si no se despachó, no se marca y puede reintentarse.
       await supabase.auth.updateUser({
         data: {
           nombre,
           rol,
-          ...(cr.sent
-            ? { meta_cr_sent_at: new Date(cr.sentAt ?? Date.now()).toISOString() }
+          ...(cr.dispatched
+            ? {
+                meta_cr_dispatched_at: new Date(
+                  cr.dispatchedAt ?? Date.now()
+                ).toISOString(),
+              }
             : {}),
         },
       });
@@ -97,14 +101,18 @@ export default function OnboardingPage() {
       // de registro nuevo se toma con ese snapshot, no con el rol nuevo.
       // El helper nunca rechaza y jamás debe impedir guardar el rol.
       const cr = await trackCompleteRegistration(u).catch(
-        (): TrackResult => ({ sent: false, reason: "fbq-error" })
+        (): TrackResult => ({ dispatched: false, reason: "fbq-error" })
       );
       await supabase.auth.updateUser({
         data: {
           nombre,
           rol: rolGuardado,
-          ...(cr.sent
-            ? { meta_cr_sent_at: new Date(cr.sentAt ?? Date.now()).toISOString() }
+          ...(cr.dispatched
+            ? {
+                meta_cr_dispatched_at: new Date(
+                  cr.dispatchedAt ?? Date.now()
+                ).toISOString(),
+              }
             : {}),
         },
       });
