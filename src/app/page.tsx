@@ -323,7 +323,7 @@ export default function LandingPage() {
             if (playPromise && typeof playPromise.catch === "function") {
               playPromise.catch(() => {});
             }
-          }, 2000);
+          }, 1000);
         } else {
           if (timer) {
             clearTimeout(timer);
