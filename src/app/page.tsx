@@ -274,15 +274,6 @@ function Carousel({ items, frame, onImage }: { items: Shot[]; frame: "laptop" | 
   );
 }
 
-const coachShots = [
-  { src: "/images/landing/coach-dashboard.webp", title: "Panel de control", desc: "Todo tu negocio en un vistazo: actividad, alumnos, redes y progreso en tiempo real.", ratio: 2.17 },
-  { src: "/images/landing/coach-students.webp", title: "Gestión de alumnos", desc: "Administrá pagos, estados y perfiles. Cada alumno con su plan personalizado.", ratio: 2.55 },
-  { src: "/images/landing/coach-routine-builder.webp", title: "Creador de rutinas", desc: "Armá entrenamientos con ejercicios, series, repeticiones y descansos en segundos.", ratio: 1.59 },
-  { src: "/images/landing/coach-nutrition-builder.webp", title: "Plan nutricional", desc: "Diseñá planes de comidas por día ajustados al objetivo de cada alumno.", ratio: 1.50 },
-  { src: "/images/landing/coach-networks.webp", title: "Redes de entrenamiento", desc: "Organizá alumnos presenciales y online en grupos. Todo desde un mismo lugar.", ratio: 2.48 },
-  { src: "/images/landing/coach-ai.webp", title: "Asistente IA", desc: "Generá rutinas con IA como adicional opcional. Tu copiloto para planificar más rápido.", ratio: 1.08 },
-];
-
 const studentShots = [
   { src: "/images/landing/inicioAlumno.webp", title: "Inicio del alumno", desc: "Rutina de hoy, nutrición, peso, agua, racha y progreso semanal en una sola pantalla." },
   { src: "/images/landing/entrenosAlumno1.webp", title: "Entrenos diarios", desc: "Cada día con su entrenamiento listo. Solo abrí y empezá." },
@@ -306,6 +297,37 @@ export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; kind: "image" | "video" } | null>(null);
   const pricingRef = useRef<HTMLElement>(null);
+  const assistantVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = assistantVideoRef.current;
+    if (!video) return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          timer = setTimeout(() => {
+            void video.play().catch(() => {});
+          }, 2000);
+        } else {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          video.pause();
+        }
+      },
+      { threshold: 0.35 }
+    );
+
+    observer.observe(video);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-bg-primary flex flex-col">
@@ -399,21 +421,60 @@ export default function LandingPage() {
             />
           </FadeIn>
 
-          <FadeIn className="text-center mt-24 sm:mt-32 mb-12 sm:mb-16">
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Cada sección
-            </h2>
-            <p className="text-base sm:text-lg text-white/50 mt-4 max-w-2xl mx-auto">
-              Conocé cada función en detalle. Tocá una captura para verla en grande.
-            </p>
-          </FadeIn>
-
-          <FadeIn delay={100}>
-            <Carousel items={coachShots} frame="laptop" onImage={(src, alt) => setLightbox({ src, alt, kind: "image" })} />
-          </FadeIn>
         </div>
       </section>
 
+      {/* ─── SECCIÓN: ASISTENTE IA ─── */}
+      <section className="py-24 sm:py-32 px-6 border-t border-white/[0.04]">
+        <div className="max-w-5xl mx-auto">
+          <FadeIn className="text-center mb-10 sm:mb-14">
+            <p className="text-xs sm:text-sm font-semibold uppercase tracking-[0.2em] text-accent/80 mb-4">
+              Asistente con inteligencia artificial
+            </p>
+            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
+              Tu propio asistente personal
+            </h2>
+          </FadeIn>
+
+          <FadeIn delay={100}>
+            <div className="relative mx-auto w-full max-w-4xl">
+              <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-accent/20 bg-black shadow-2xl shadow-black/60 ring-1 ring-white/[0.06]">
+                <div className="pointer-events-none absolute -inset-px rounded-2xl sm:rounded-3xl bg-gradient-to-b from-accent/10 via-transparent to-transparent" />
+                <div className="relative w-full bg-black">
+                  <video
+                    ref={assistantVideoRef}
+                    className="mx-auto block h-auto max-h-[78vh] w-full object-contain bg-black"
+                    controls
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                    poster="/videos/asistente-viking-poster.webp"
+                  >
+                    <source src="/videos/asistente-viking.mp4" type="video/mp4" />
+                    Tu navegador no soporta la reproducción de video.
+                  </video>
+                </div>
+              </div>
+              <div className="pointer-events-none absolute -inset-4 -z-10 rounded-[2rem] bg-accent/[0.07] blur-2xl" />
+            </div>
+          </FadeIn>
+
+          <FadeIn delay={180} className="text-center mt-8 sm:mt-10 max-w-2xl mx-auto">
+            <p className="text-base sm:text-lg text-white/70 leading-relaxed">
+              {"Decí \"Viking\" y tu asistente te escucha: pedile una rutina en segundos o preguntale lo que necesites sobre entrenamiento."}
+            </p>
+            <div className="mt-8">
+              <Link
+                href="/login"
+                className="btn-primary text-base px-8 py-3 inline-flex items-center justify-center shadow-glow hover:shadow-glow-strong transition-shadow"
+              >
+                Quiero probarlo
+              </Link>
+            </div>
+          </FadeIn>
+        </div>
+      </section>
       {/* ─── SECTION 3: STUDENT EXPERIENCE ─── */}
       <section className="py-24 sm:py-32 px-6 border-t border-white/[0.04]">
         <div className="max-w-6xl mx-auto">
