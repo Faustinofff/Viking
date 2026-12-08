@@ -305,18 +305,31 @@ export default function LandingPage() {
 
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    const resetVideo = () => {
+      video.pause();
+      try {
+        video.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is ready.
+      }
+    };
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
+          if (timer) clearTimeout(timer);
           timer = setTimeout(() => {
-            void video.play().catch(() => {});
+            const playPromise = video.play();
+            if (playPromise && typeof playPromise.catch === "function") {
+              playPromise.catch(() => {});
+            }
           }, 2000);
         } else {
           if (timer) {
             clearTimeout(timer);
             timer = null;
           }
-          video.pause();
+          resetVideo();
         }
       },
       { threshold: 0.35 }
@@ -326,6 +339,7 @@ export default function LandingPage() {
     return () => {
       if (timer) clearTimeout(timer);
       observer.disconnect();
+      resetVideo();
     };
   }, []);
 
@@ -443,16 +457,19 @@ export default function LandingPage() {
                 <div className="relative w-full bg-black">
                   <video
                     ref={assistantVideoRef}
-                    className="mx-auto block h-auto max-h-[78vh] w-full object-contain bg-black"
-                    controls
+                    className="pointer-events-none mx-auto block h-auto max-h-[78vh] w-full select-none object-contain bg-black"
                     muted
                     loop
                     playsInline
                     preload="metadata"
-                    poster="/videos/asistente-viking-poster.webp"
+                    poster="/videos/asistente-viking-poster.jpg"
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    controlsList="nodownload noplaybackrate noremoteplayback nofullscreen"
+                    tabIndex={-1}
+                    aria-hidden="true"
                   >
                     <source src="/videos/asistente-viking.mp4" type="video/mp4" />
-                    Tu navegador no soporta la reproducción de video.
                   </video>
                 </div>
               </div>
