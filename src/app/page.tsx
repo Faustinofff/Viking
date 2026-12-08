@@ -451,13 +451,13 @@ export default function LandingPage() {
           </FadeIn>
 
           <FadeIn delay={100}>
-            <div className="relative mx-auto w-full max-w-4xl">
-              <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-accent/20 bg-black shadow-2xl shadow-black/60 ring-1 ring-white/[0.06]">
-                <div className="pointer-events-none absolute -inset-px rounded-2xl sm:rounded-3xl bg-gradient-to-b from-accent/10 via-transparent to-transparent" />
-                <div className="relative w-full bg-black">
+            <div className="relative mx-auto w-full" style={{ maxWidth: "min(100%, calc(78svh * 840 / 1484))" }}>
+              <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-accent/20 bg-black shadow-2xl shadow-black/60 ring-1 ring-white/[0.06]">
+                <div className="pointer-events-none absolute -inset-px z-[1] rounded-2xl sm:rounded-3xl bg-gradient-to-b from-accent/10 via-transparent to-transparent" />
+                <div className="relative w-full bg-black" style={{ aspectRatio: "840 / 1484" }}>
                   <video
                     ref={assistantVideoRef}
-                    className="pointer-events-none mx-auto block h-auto max-h-[78vh] w-full select-none object-contain bg-black"
+                    className="pointer-events-none absolute inset-0 block h-full w-full select-none object-contain bg-black"
                     muted
                     loop
                     playsInline
