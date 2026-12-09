@@ -40,13 +40,15 @@ export default function StudentEntrenosPage() {
             const ejercicios = (d.workout_exercises ?? []).map((we: any) => {
               let nombre = "", grupo = "", videoUrl = "", notas = we.notes ?? "";
               let seriesPorSemana = null, repsPorSemana = null, descansoPorSemana = null, notasPorSemana = null;
+              let hitGroupId: string | undefined = undefined;
               if (typeof notas === "object" && notas !== null) {
                 nombre = notas.n ?? ""; grupo = notas.g ?? ""; videoUrl = notas.v ?? "";
                 seriesPorSemana = notas.sps ?? null; repsPorSemana = notas.rps ?? null;
                 descansoPorSemana = notas.dps ?? null; notasPorSemana = notas.nps ?? null;
+                hitGroupId = notas.hit ?? undefined;
                 notas = notas.c ?? "";
               } else {
-                try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; notas = m.c ?? ""; } } catch {}
+                try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; hitGroupId = m.hit ?? undefined; notas = m.c ?? ""; } } catch {}
               }
               return {
                 id: we.id,
@@ -62,6 +64,7 @@ export default function StudentEntrenosPage() {
                 repsPorSemana,
                 descansoPorSemana,
                 notasPorSemana,
+                hitGroupId,
               };
             });
             return {
@@ -186,23 +189,63 @@ export default function StudentEntrenosPage() {
                 </div>
               )}
               <div className="space-y-1.5">
-                  {(function() { const weekIdx = (currentWeek ?? 1) - 1; return dia.ejercicios.map((ej) => {
-                    const s = ejercicioWeekValue(ej, "series", ej.series, weekIdx);
-                    const r = ejercicioWeekValue(ej, "reps", ej.reps, weekIdx);
-                    const d = ejercicioWeekValue(ej, "descanso", ej.descansoSegundos, weekIdx);
-                    return (
-                    <div key={ej.id} className="flex items-center justify-between text-sm bg-white/[0.03] rounded-lg px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-white/20">{ej.grupoMuscular.slice(0, 3)}</span>
-                        <span className="text-white/70">{ej.ejercicioNombre}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-white/30 text-xs">{s}×{r} · {d}s</span>
-                        {ej.videoUrl && <TutorialButton videoUrl={ej.videoUrl} />}
-                      </div>
-                    </div>
-                    );
-                  });})()}
+                  {(function() {
+                    const weekIdx = (currentWeek ?? 1) - 1;
+                    const rendered: any[] = [];
+                    for (let i = 0; i < dia.ejercicios.length; i++) {
+                      const ej: any = dia.ejercicios[i];
+                      const gid = ej.hitGroupId;
+                      if (gid) {
+                        const firstIdx = dia.ejercicios.findIndex((x: any) => x.hitGroupId === gid);
+                        if (firstIdx !== i) continue; // ya renderizado como parte del grupo
+                        const group = dia.ejercicios.filter((x: any) => x.hitGroupId === gid);
+                        const rest = ejercicioWeekValue(group[0], "descanso", group[0].descansoSegundos, weekIdx);
+                        const series = ejercicioWeekValue(group[0], "series", group[0].series, weekIdx);
+                        rendered.push(
+                          <div key={`hit_${gid}`} className="rounded-lg border border-accent/20 bg-accent/[0.04] px-3 py-2">
+                            <div className="flex items-center gap-2 mb-1.5">
+                              <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/25">HIT</span>
+                              <span className="text-[11px] text-white/45">{series} series · descanso {rest}s al final de la tanda</span>
+                            </div>
+                            <div className="space-y-1">
+                              {group.map((m: any, mi: number) => {
+                                const r = ejercicioWeekValue(m, "reps", m.reps, weekIdx);
+                                return (
+                                  <div key={m.id} className="flex items-center justify-between text-sm">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="text-[10px] text-accent/70 font-semibold w-4 shrink-0">{mi + 1}.</span>
+                                      <span className="text-white/75 truncate">{m.ejercicioNombre}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-white/35 text-xs">{r} reps</span>
+                                      {m.videoUrl && <TutorialButton videoUrl={m.videoUrl} />}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                        continue;
+                      }
+                      const s = ejercicioWeekValue(ej, "series", ej.series, weekIdx);
+                      const r = ejercicioWeekValue(ej, "reps", ej.reps, weekIdx);
+                      const d = ejercicioWeekValue(ej, "descanso", ej.descansoSegundos, weekIdx);
+                      rendered.push(
+                        <div key={ej.id} className="flex items-center justify-between text-sm bg-white/[0.03] rounded-lg px-3 py-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-white/20">{ej.grupoMuscular.slice(0, 3)}</span>
+                            <span className="text-white/70">{ej.ejercicioNombre}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-white/30 text-xs">{s}×{r} · {d}s</span>
+                            {ej.videoUrl && <TutorialButton videoUrl={ej.videoUrl} />}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return rendered;
+                  })()}
               </div>
             </Link>
             );

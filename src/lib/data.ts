@@ -1,6 +1,33 @@
 import { supabase } from "./supabase";
+import { routineHasHit, isHitAllowedForEmail } from "./routine-hit";
 
 const NUTRITION_PREFIX = "NUTRITION: ";
+
+async function assertHitAllowedIfPresent(dias: any[]) {
+  if (!routineHasHit(dias as any)) return;
+  const { data } = await supabase.auth.getUser();
+  const email = data?.user?.email ?? null;
+  if (!isHitAllowedForEmail(email)) {
+    throw new Error("HIT no está habilitado para esta cuenta.");
+  }
+  // Verificación server-side (token real autenticado)
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (!token) throw new Error("Sesión inválida.");
+    const res = await fetch("/api/routines/validate-hit", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error || "HIT no está habilitado para esta cuenta.");
+    }
+  } catch (e: any) {
+    if (e?.message) throw e;
+    throw new Error("HIT no está habilitado para esta cuenta.");
+  }
+}
 
 // ─── Coach onboarding ────────────────────────────────────
 // El estado se guarda dentro del blob JSON existente de profiles.avatar_url.
@@ -246,10 +273,11 @@ export async function createWorkoutPlan(
   descripcion: string | undefined,
   _mes: number,
   _anio: number,
-  dias: { id: string; nombre: string; diaSemana: string; ejercicios: { id: string; ejercicioId: string; ejercicioNombre: string; grupoMuscular: string; series: number; reps: number; descansoSegundos: number; notas?: string; videoUrl?: string; seriesPorSemana?: number[]; repsPorSemana?: number[]; descansoPorSemana?: number[]; notasPorSemana?: string[] }[] }[],
+  dias: { id: string; nombre: string; diaSemana: string; ejercicios: { id: string; ejercicioId: string; ejercicioNombre: string; grupoMuscular: string; series: number; reps: number; descansoSegundos: number; notas?: string; videoUrl?: string; seriesPorSemana?: number[]; repsPorSemana?: number[]; descansoPorSemana?: number[]; notasPorSemana?: string[]; hitGroupId?: string }[] }[],
   ejerciciosGlobales: { id: string; nombre: string; grupoMuscular: string }[],
   indicacionesSemanales?: string[]
 ) {
+  await assertHitAllowedIfPresent(dias as any);
   const finalDesc = indicacionesSemanales?.length
     ? serializeIndicacionesSemanales(indicacionesSemanales)
     : (descripcion ?? "");
@@ -290,6 +318,7 @@ export async function createWorkoutPlan(
         repsPorSemana: ej.repsPorSemana ?? [ej.reps, ej.reps, ej.reps, ej.reps],
         descansoPorSemana: ej.descansoPorSemana ?? [ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos],
         notasPorSemana: ej.notasPorSemana ?? [ej.notas ?? "", "", "", ""],
+        ...(ej.hitGroupId ? { hitGroupId: ej.hitGroupId } : {}),
       };
     });
 
@@ -314,10 +343,11 @@ export async function updateWorkoutPlan(
   planId: string,
   nombre: string,
   descripcion: string | undefined,
-  dias: { id: string; nombre: string; diaSemana: string; ejercicios: { id: string; ejercicioId: string; ejercicioNombre: string; grupoMuscular: string; series: number; reps: number; descansoSegundos: number; notas?: string; videoUrl?: string; seriesPorSemana?: number[]; repsPorSemana?: number[]; descansoPorSemana?: number[]; notasPorSemana?: string[] }[] }[],
+  dias: { id: string; nombre: string; diaSemana: string; ejercicios: { id: string; ejercicioId: string; ejercicioNombre: string; grupoMuscular: string; series: number; reps: number; descansoSegundos: number; notas?: string; videoUrl?: string; seriesPorSemana?: number[]; repsPorSemana?: number[]; descansoPorSemana?: number[]; notasPorSemana?: string[]; hitGroupId?: string }[] }[],
   ejerciciosGlobales: { id: string; nombre: string; grupoMuscular: string }[],
   indicacionesSemanales?: string[]
 ) {
+  await assertHitAllowedIfPresent(dias as any);
   const finalDesc = indicacionesSemanales?.length
     ? serializeIndicacionesSemanales(indicacionesSemanales)
     : (descripcion ?? "");
@@ -354,6 +384,7 @@ export async function updateWorkoutPlan(
         repsPorSemana: ej.repsPorSemana ?? [ej.reps, ej.reps, ej.reps, ej.reps],
         descansoPorSemana: ej.descansoPorSemana ?? [ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos],
         notasPorSemana: ej.notasPorSemana ?? [ej.notas ?? "", "", "", ""],
+        ...(ej.hitGroupId ? { hitGroupId: ej.hitGroupId } : {}),
       };
     });
 
@@ -403,6 +434,7 @@ export async function getStudentWorkoutPlans(studentId: string) {
               rps: ej.repsPorSemana ?? null,
               dps: ej.descansoPorSemana ?? null,
               nps: ej.notasPorSemana ?? null,
+              hit: ej.hitGroupId ?? null,
             }),
             exercise_id: ej.ejercicioId ?? null,
             exercise_sets: Array.from({ length: ej.series ?? 0 }, (_: any, s: number) => ({

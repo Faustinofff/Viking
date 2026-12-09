@@ -69,13 +69,15 @@ export default function ActiveWorkoutPage() {
             ejercicios: (d.workout_exercises ?? []).map((we: any) => {
               let nombre = "", grupo = "", videoUrl = "", notas = we.notes ?? "";
               let seriesPorSemana = null, repsPorSemana = null, descansoPorSemana = null, notasPorSemana = null;
+              let hitGroupId: string | undefined = undefined;
               if (typeof notas === "object" && notas !== null) {
                 nombre = notas.n ?? ""; grupo = notas.g ?? ""; videoUrl = notas.v ?? "";
                 seriesPorSemana = notas.sps ?? null; repsPorSemana = notas.rps ?? null;
                 descansoPorSemana = notas.dps ?? null; notasPorSemana = notas.nps ?? null;
+                hitGroupId = notas.hit ?? undefined;
                 notas = notas.c ?? "";
               } else {
-                try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; notas = m.c ?? ""; } } catch {}
+                try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; hitGroupId = m.hit ?? undefined; notas = m.c ?? ""; } } catch {}
               }
               return {
                 id: we.id,
@@ -91,6 +93,7 @@ export default function ActiveWorkoutPage() {
                 repsPorSemana,
                 descansoPorSemana,
                 notasPorSemana,
+                hitGroupId,
               };
             }),
           })),
@@ -167,7 +170,34 @@ export default function ActiveWorkoutPage() {
     notas: ejercicioWeekValue(ej, "notas", ej.notas ?? "", weekIdx),
   })), [allEjercicios, weekIdx]);
   const currentWeekEj = weekEjercicios[currentEjIndex];
-  const proximoEjercicio = weekEjercicios[currentEjIndex + 1];
+
+  // HIT helpers
+  const currentHitGroupId: string | undefined = currentWeekEj?.hitGroupId;
+  const hitGroupMembers = useMemo(() => {
+    if (!currentHitGroupId) return [] as any[];
+    return weekEjercicios.filter((e: any) => e.hitGroupId === currentHitGroupId);
+  }, [weekEjercicios, currentHitGroupId]);
+  const hitGroupIndices = useMemo(() => {
+    if (!currentHitGroupId) return [] as number[];
+    return weekEjercicios.map((e: any, i: number) => e.hitGroupId === currentHitGroupId ? i : -1).filter((i: number) => i >= 0);
+  }, [weekEjercicios, currentHitGroupId]);
+  const isInHitGroup = !!currentHitGroupId && hitGroupMembers.length > 1;
+  const isLastInHitGroup = isInHitGroup && hitGroupIndices[hitGroupIndices.length - 1] === currentEjIndex;
+  const isFirstInHitGroup = isInHitGroup && hitGroupIndices[0] === currentEjIndex;
+  const hitGroupFirstIndex = isInHitGroup ? hitGroupIndices[0] : currentEjIndex;
+  const hitRoundTotal = isInHitGroup ? (hitGroupMembers[0]?.series ?? currentWeekEj?.series ?? 0) : (currentWeekEj?.series ?? 0);
+
+  // "Próximo" para el panel: si estoy en HIT y no soy el último del grupo, el próximo es el siguiente del grupo (misma ronda)
+  const proximoEjercicio = (() => {
+    if (isInHitGroup && !isLastInHitGroup) {
+      const pos = hitGroupIndices.indexOf(currentEjIndex);
+      const nextIdx = hitGroupIndices[pos + 1];
+      return nextIdx !== undefined ? weekEjercicios[nextIdx] : undefined;
+    }
+    // si soy último de HIT o normal: próximo es el ejercicio después del bloque
+    const nextIdx = isInHitGroup ? hitGroupIndices[hitGroupIndices.length - 1] + 1 : currentEjIndex + 1;
+    return weekEjercicios[nextIdx];
+  })();
 
   const sesion = useMemo(() => sesionesEntreno.find((s) => s.id === sesionId), [sesionesEntreno, sesionId]);
 
@@ -233,13 +263,39 @@ export default function ActiveWorkoutPage() {
       if (setsCompletados >= we.series) completados.push(idx);
     });
     if (completados.length) setEjCompletados(new Set(completados));
-    const primeraIncompleta = sesion.series.find((s) => !s.completada);
-    if (primeraIncompleta) {
-      const ejIdx = allEjercicios.findIndex((e: any) => e.ejercicioId === primeraIncompleta.ejercicioId);
-      if (ejIdx >= 0) {
-        setCurrentEjIndex(ejIdx);
-        setCurrentSet(primeraIncompleta.serie);
+    // Buscar la primera serie incompleta respetando orden de ejecución HIT (rondas intercaladas)
+    const findPrimeraIncompleta = () => {
+      // construir orden de ejecución: para HIT, ronda por ronda dentro del grupo; para normal, secuencial
+      for (let i = 0; i < allEjercicios.length; i++) {
+        const ej: any = allEjercicios[i];
+        const gid = ej.hitGroupId;
+        if (gid) {
+          const groupIndices = allEjercicios.map((e: any, idx: number) => e.hitGroupId === gid ? idx : -1).filter((idx: number) => idx >= 0);
+          if (groupIndices[0] !== i) continue; // ya procesado como parte del grupo
+          const group = groupIndices.map((idx: number) => allEjercicios[idx]);
+          const maxSeries = Math.max(...group.map((g: any) => ejercicioWeekValue(g, "series", g.series, (currentWeek ?? 1) - 1)));
+          for (let ronda = 1; ronda <= maxSeries; ronda++) {
+            for (const gi of groupIndices) {
+              const gEj: any = allEjercicios[gi];
+              const done = sesion.series.some((s) => s.ejercicioId === gEj.ejercicioId && s.serie === ronda && s.completada);
+              if (!done) return { ejIdx: gi, serie: ronda };
+            }
+          }
+        } else {
+          const we = weekEjercicios[i];
+          const maxSeries = we?.series ?? ej.series ?? 0;
+          for (let ronda = 1; ronda <= maxSeries; ronda++) {
+            const done = sesion.series.some((s) => s.ejercicioId === ej.ejercicioId && s.serie === ronda && s.completada);
+            if (!done) return { ejIdx: i, serie: ronda };
+          }
+        }
       }
+      return null;
+    };
+    const primeraIncompleta = findPrimeraIncompleta();
+    if (primeraIncompleta) {
+      setCurrentEjIndex(primeraIncompleta.ejIdx);
+      setCurrentSet(primeraIncompleta.serie);
     }
   }, [sesion?.id, allEjercicios.length]);
 
@@ -378,9 +434,22 @@ export default function ActiveWorkoutPage() {
     setSetsCompletadosLocal((prev) => new Set(prev).add(key));
     const peso = parseFloat(pesosInput[`${currentWeekEj.ejercicioId}_${currentSet}`] ?? "0");
     completarSerie(sesionId, currentWeekEj.ejercicioId, currentSet, peso || undefined, currentWeekEj.reps);
+
+    // HIT: si hay más ejercicios en la tanda, pasar al siguiente SIN descanso (misma serie/ronda)
+    if (isInHitGroup && !isLastInHitGroup) {
+      const pos = hitGroupIndices.indexOf(currentEjIndex);
+      const nextIdx = hitGroupIndices[pos + 1];
+      if (nextIdx !== undefined) {
+        setCurrentEjIndex(nextIdx);
+        // currentSet se mantiene (misma ronda)
+        return;
+      }
+    }
+
+    // Ejercicio normal, o último del grupo HIT: descansar al finalizar la serie/tanda
     setRestEndTime(Date.now() + currentWeekEj.descansoSegundos * 1000);
     setRestActive(true);
-  }, [sesionId, currentWeekEj, currentSet, pesosInput, completarSerie]);
+  }, [sesionId, currentWeekEj, currentSet, pesosInput, completarSerie, isInHitGroup, isLastInHitGroup, hitGroupIndices, currentEjIndex]);
 
   const skipRest = useCallback(() => {
     setRestEndTime(Date.now() - 1000);
@@ -398,6 +467,32 @@ export default function ActiveWorkoutPage() {
     if (!alreadyCompleted) {
       completarSerie(sesionId, currentWeekEj.ejercicioId, currentSet, undefined, currentWeekEj.reps);
     }
+
+    if (isInHitGroup) {
+      // Estamos al final de una ronda HIT (se descansó después del último ejercicio del grupo)
+      if (currentSet < hitRoundTotal) {
+        // Siguiente ronda: volver al primer ejercicio del grupo
+        setCurrentEjIndex(hitGroupFirstIndex);
+        setCurrentSet((s) => s + 1);
+        return;
+      }
+      // Grupo HIT completo: marcar todos los miembros como completados
+      setEjCompletados((prev) => {
+        const next = new Set(prev);
+        hitGroupIndices.forEach((idx: number) => next.add(idx));
+        return next;
+      });
+      const nextAfterGroup = hitGroupIndices[hitGroupIndices.length - 1] + 1;
+      if (nextAfterGroup < allEjercicios.length) {
+        setCurrentEjIndex(nextAfterGroup);
+        setCurrentSet(1);
+      } else {
+        completarEntreno(sesionId);
+      }
+      return;
+    }
+
+    // Ejercicio normal (sin HIT)
     if (currentSet < currentWeekEj.series) {
       setCurrentSet((s) => s + 1);
     } else {
@@ -409,11 +504,16 @@ export default function ActiveWorkoutPage() {
         completarEntreno(sesionId);
       }
     }
-  }, [currentWeekEj, currentSet, currentEjIndex, allEjercicios.length, sesionId, sesion, completarSerie, completarEntreno]);
+  }, [currentWeekEj, currentSet, currentEjIndex, allEjercicios.length, sesionId, sesion, completarSerie, completarEntreno, isInHitGroup, hitRoundTotal, hitGroupFirstIndex, hitGroupIndices]);
 
-  const isLastSet = currentWeekEj ? currentSet >= currentWeekEj.series : false;
-  const isLastEjercicio = currentEjIndex >= allEjercicios.length - 1;
+  const isLastSet = currentWeekEj
+    ? (isInHitGroup ? (currentSet >= hitRoundTotal && isLastInHitGroup) : (currentSet >= currentWeekEj.series))
+    : false;
+  const isLastEjercicio = isInHitGroup
+    ? hitGroupIndices[hitGroupIndices.length - 1] >= allEjercicios.length - 1
+    : currentEjIndex >= allEjercicios.length - 1;
   const isWorkoutComplete = sesion?.completada ?? false;
+  const isLastRoundOfHit = isInHitGroup && currentSet >= hitRoundTotal;
 
   if (loading) {
     return (
@@ -544,6 +644,38 @@ export default function ActiveWorkoutPage() {
               </div>
             )}
 
+            {isInHitGroup && (
+              <div className="mb-4 rounded-xl border border-accent/20 bg-accent/[0.04] p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/25">HIT</span>
+                    <span className="text-xs text-white/60">Tanda {currentSet} de {hitRoundTotal}</span>
+                  </div>
+                  <span className="text-[10px] text-white/35">Sin descanso entre ejercicios</span>
+                </div>
+                <div className="space-y-1.5">
+                  {hitGroupMembers.map((m: any, mi: number) => {
+                    const mIdx = hitGroupIndices[mi];
+                    const done = (sesion?.series.some((s) => s.ejercicioId === m.ejercicioId && s.serie === currentSet && s.completada) ?? false)
+                      || setsCompletadosLocal.has(`${m.ejercicioId}_${currentSet}`);
+                    const active = mIdx === currentEjIndex;
+                    return (
+                      <div key={m.id} className={`flex items-center gap-2 rounded-lg px-2.5 py-2 border ${active ? "bg-white/[0.06] border-accent/30" : done ? "bg-accent/[0.06] border-accent/15" : "bg-white/[0.02] border-white/[0.06]"}`}>
+                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${done ? "bg-accent border-accent" : active ? "border-accent/60" : "border-white/20"}`}>
+                          {done ? <span className="text-bg-primary text-[10px] font-bold">✓</span> : <span className={`text-[9px] font-bold ${active ? "text-accent" : "text-white/30"}`}>{mi + 1}</span>}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className={`text-xs font-medium truncate ${done ? "text-accent/90" : active ? "text-white" : "text-white/55"}`}>{m.ejercicioNombre}</p>
+                          <p className="text-[10px] text-white/35">{m.reps} reps{m.notas ? " · tiene indicaciones" : ""}</p>
+                        </div>
+                        <span className={`text-[10px] ${active ? "text-accent" : done ? "text-accent/60" : "text-white/25"}`}>{active ? "Ahora" : done ? "Listo" : "Pendiente"}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               {Array.from({ length: currentWeekEj.series }, (_, i) => i + 1).map((serieNum) => {
                 const completada = (
@@ -608,7 +740,13 @@ export default function ActiveWorkoutPage() {
               <div className="card-glow text-center py-5 border-accent/30 mt-5">
                 <p className="text-sm font-semibold text-accent mb-1">¡Descanso terminado!</p>
                 <p className="text-xs text-white/50 mb-3">
-                  {isLastSet && isLastEjercicio ? "Último ejercicio completado" : isLastSet ? "Última serie de este ejercicio" : `Preparate para la serie ${currentSet + 1}`}
+                  {isLastSet && isLastEjercicio
+                    ? "Último ejercicio completado"
+                    : isLastSet
+                    ? "Última serie completada"
+                    : isInHitGroup
+                    ? `Preparado para la serie ${currentSet + 1} del HIT`
+                    : `Preparate para la serie ${currentSet + 1}`}
                 </p>
                 <button onClick={avanzar} className="btn-primary">
                   {isLastSet && isLastEjercicio ? "Finalizar entreno →" : isLastSet ? "Siguiente ejercicio →" : `Serie ${currentSet + 1} →`}
@@ -620,7 +758,9 @@ export default function ActiveWorkoutPage() {
                 disabled={restActive}
                 className="btn-primary w-full py-4 text-base mt-5"
               >
-                {`Finalizar serie ${currentSet}`}
+                {isInHitGroup && !isLastInHitGroup
+                  ? `Listo, siguiente ejercicio (${hitGroupIndices.indexOf(currentEjIndex) + 1}/${hitGroupMembers.length})`
+                  : `Finalizar serie ${currentSet}`}
               </button>
             )}
           </div>

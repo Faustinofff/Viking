@@ -2,13 +2,14 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { useAppStore, type WeekDay, type DiaRutina, type Rutina } from "@/lib/store";
+import { useAppStore, type WeekDay, type DiaRutina, type Rutina, type EjercicioRutina } from "@/lib/store";
 import { useConfirmToast } from "@/components/toast";
 import { useCoachOnboarding } from "@/components/coach-onboarding";
 import { getCurrentWeekIndex, ejercicioWeekValue, updateWorkoutPlan, esCoachGratuito } from "@/lib/data";
 import { supabase } from "@/lib/supabase";
 import { IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 import { mapearDiasIA } from "@/lib/routine-ai";
+import { isHitAllowedForEmail } from "@/lib/routine-hit";
 
 interface EstadoIACliente {
   acceso: boolean;
@@ -85,6 +86,7 @@ export default function RutinasPage() {
   const unassignRoutine = useAppStore((s) => s.unassignRoutine);
   const deleteUnassignedRoutine = useAppStore((s) => s.deleteUnassignedRoutine);
   const usuarioActual = useAppStore((s) => s.usuarioActual);
+  const puedeUsarHit = isHitAllowedForEmail(usuarioActual?.email);
   const premium = useAppStore((s) => s.premium);
 
   const eliminarRutina = useAppStore((s) => s.eliminarRutina);
@@ -183,6 +185,8 @@ export default function RutinasPage() {
   const [diaActivo, setDiaActivo] = useState<string | null>(draft.diaActivo ?? null);
   const [notasAbiertas, setNotasAbiertas] = useState<Set<string>>(new Set(draft.notasAbiertas ?? []));
   const [semanaActiva, setSemanaActiva] = useState<Record<string, number>>(draft.semanaActiva ?? {});
+  // HIT: cuando está seteado, el próximo ejercicio agregado se inserta en este grupo HIT
+  const [hitAddTarget, setHitAddTarget] = useState<{ diaId: string; hitGroupId: string } | null>(null);
 
   const setEjercicioTutorial = useAppStore((s) => s.setEjercicioTutorial);
 
@@ -210,19 +214,112 @@ export default function RutinasPage() {
   const agregarEjADia = (diaId: string, ejercicioId: string) => {
     const ej = ejercicios.find((e) => e.id === ejercicioId);
     if (!ej) return;
-    setDias(dias.map((d) =>
-      d.id === diaId
-        ? { ...d, ejercicios: [...d.ejercicios, crearEjercicioRutina(ej)] }
-        : d
-    ));
+    setDias(dias.map((d) => {
+      if (d.id !== diaId) return d;
+      const nuevo = crearEjercicioRutina(ej);
+      // Si hay un target HIT activo para este día, insertar dentro del grupo y heredar series/descanso
+      if (hitAddTarget && hitAddTarget.diaId === diaId) {
+        const groupId = hitAddTarget.hitGroupId;
+        const miembros = d.ejercicios.filter((x) => x.hitGroupId === groupId);
+        if (miembros.length > 0) {
+          const ref = miembros[0];
+          nuevo.hitGroupId = groupId;
+          nuevo.series = ref.series;
+          nuevo.descansoSegundos = ref.descansoSegundos;
+          nuevo.seriesPorSemana = [...(ref.seriesPorSemana ?? [ref.series, ref.series, ref.series, ref.series])];
+          nuevo.descansoPorSemana = [...(ref.descansoPorSemana ?? [ref.descansoSegundos, ref.descansoSegundos, ref.descansoSegundos, ref.descansoSegundos])];
+          // insertar después del último miembro del grupo
+          let lastIdx = -1;
+          d.ejercicios.forEach((x, i) => { if (x.hitGroupId === groupId) lastIdx = i; });
+          const next = [...d.ejercicios];
+          next.splice(lastIdx + 1, 0, nuevo);
+          return { ...d, ejercicios: next };
+        }
+      }
+      return { ...d, ejercicios: [...d.ejercicios, nuevo] };
+    }));
     setDiaActivo(null);
     setSearchText("");
+    setHitAddTarget(null);
     onboarding.track("routine_exercise_added");
+  };
+
+  const nuevoHitGroupId = () => `hit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const activarHit = (diaId: string, ejercicioId: string) => {
+    setDias((prev) => prev.map((d) => {
+      if (d.id !== diaId) return d;
+      const ej = d.ejercicios.find((x) => x.id === ejercicioId);
+      if (!ej || ej.hitGroupId) return d;
+      const gid = nuevoHitGroupId();
+      return {
+        ...d,
+        ejercicios: d.ejercicios.map((x) => x.id === ejercicioId ? { ...x, hitGroupId: gid } : x),
+      };
+    }));
+  };
+
+  const desagruparHit = (diaId: string, hitGroupId: string) => {
+    setDias((prev) => prev.map((d) => {
+      if (d.id !== diaId) return d;
+      return { ...d, ejercicios: d.ejercicios.map((x) => x.hitGroupId === hitGroupId ? { ...x, hitGroupId: undefined } : x) };
+    }));
+    setHitAddTarget((t) => (t?.hitGroupId === hitGroupId ? null : t));
+  };
+
+  const quitarDeHit = (diaId: string, ejercicioId: string) => {
+    setDias((prev) => prev.map((d) => {
+      if (d.id !== diaId) return d;
+      const target = d.ejercicios.find((x) => x.id === ejercicioId);
+      if (!target?.hitGroupId) return d;
+      const gid = target.hitGroupId;
+      const next = d.ejercicios.map((x) => x.id === ejercicioId ? { ...x, hitGroupId: undefined } : x);
+      // si el grupo queda con <2, disolverlo
+      const restantes = next.filter((x) => x.hitGroupId === gid);
+      if (restantes.length < 2) {
+        return { ...d, ejercicios: next.map((x) => x.hitGroupId === gid ? { ...x, hitGroupId: undefined } : x) };
+      }
+      return { ...d, ejercicios: next };
+    }));
+  };
+
+  const moverEjercicio = (diaId: string, ejercicioId: string, dir: -1 | 1) => {
+    setDias((prev) => prev.map((d) => {
+      if (d.id !== diaId) return d;
+      const arr = [...d.ejercicios];
+      const idx = arr.findIndex((x) => x.id === ejercicioId);
+      const to = idx + dir;
+      if (idx < 0 || to < 0 || to >= arr.length) return d;
+      const item = arr[idx];
+      const target = arr[to];
+      // Si ambos pertenecen al mismo HIT, permitir swap interno
+      // Si el ejercicio está en un HIT, no permitir salir del bloque (evita romper contigüidad)
+      if (item.hitGroupId) {
+        if (target.hitGroupId !== item.hitGroupId) return d; // no salir del grupo
+      } else {
+        // si el destino está dentro de un HIT, no insertar en medio
+        if (target.hitGroupId) return d;
+      }
+      const [moved] = arr.splice(idx, 1);
+      arr.splice(to, 0, moved);
+      return { ...d, ejercicios: arr };
+    }));
+  };
+
+  const syncHitGroup = (diaId: string, hitGroupId: string, patch: Partial<EjercicioRutina>) => {
+    // Sincroniza series/descanso en todos los miembros del grupo HIT
+    setDias((prev) => prev.map((d) => {
+      if (d.id !== diaId) return d;
+      return {
+        ...d,
+        ejercicios: d.ejercicios.map((x) => x.hitGroupId === hitGroupId ? { ...x, ...patch } : x),
+      };
+    }));
   };
 
   const ejercicioTutoriales = useAppStore((s) => s.ejercicioTutoriales);
 
-  const crearEjercicioRutina = (ej: { id: string; nombre: string; grupoMuscular: string }) => {
+  const crearEjercicioRutina = (ej: { id: string; nombre: string; grupoMuscular: string }): EjercicioRutina => {
     const s = 4, r = 10, ds = 120;
     return {
       id: `ej_${Date.now()}`,
@@ -611,6 +708,19 @@ export default function RutinasPage() {
   const handleSave = async () => {
     if (!nombre.trim() || dias.length === 0) return;
     if (!noAssign && alumnoIds.length === 0) return;
+    // Validar grupos HIT: cada grupo debe tener al menos 2 ejercicios
+    for (const dia of dias) {
+      const counts = new Map<string, number>();
+      for (const ej of dia.ejercicios) {
+        if (!ej.hitGroupId) continue;
+        counts.set(ej.hitGroupId, (counts.get(ej.hitGroupId) ?? 0) + 1);
+      }
+      const incompleto = [...counts.entries()].find(([, n]) => n < 2);
+      if (incompleto) {
+        setSaveError(`Hay un grupo HIT incompleto en "${dia.nombre}". Agregá al menos 2 ejercicios o desagrupalo.`);
+        return;
+      }
+    }
     const coachId = useAppStore.getState().usuarioActual?.id ?? "";
     const wi = indicacionesSemanales.some((s) => s.trim()) ? indicacionesSemanales : undefined;
     const stPre = useAppStore.getState();
@@ -1336,24 +1446,59 @@ export default function RutinasPage() {
                   <div className="p-4">
                     {/* Ejercicios agregados */}
                     <div className="space-y-2 mb-3">
-                      {dia.ejercicios.map((ej) => {
+                      {dia.ejercicios.map((ej, ejIdx) => {
                         const sw = semanaActiva[ej.id] ?? 0;
                         const setSw = (w: number) => setSemanaActiva({ ...semanaActiva, [ej.id]: w });
-                        const upd = (partial: Record<string, any>) => setDias(dias.map((d) =>
-                          d.id === dia.id ? { ...d, ejercicios: d.ejercicios.map((ex) =>
-                            ex.id === ej.id ? { ...ex, ...partial } : ex
-                          )} : d
-                        ));
+                        const enHit = !!ej.hitGroupId;
+                        const hitMembers = enHit ? dia.ejercicios.filter((x) => x.hitGroupId === ej.hitGroupId) : [];
+                        const hitIndex = enHit ? hitMembers.findIndex((x) => x.id === ej.id) : -1;
+                        const isHitFirst = enHit && hitIndex === 0;
+                        const isHitLast = enHit && hitIndex === hitMembers.length - 1;
+                        const hitInvalido = enHit && hitMembers.length < 2;
+                        const upd = (partial: Record<string, any>) => setDias(dias.map((d) => {
+                          if (d.id !== dia.id) return d;
+                          return { ...d, ejercicios: d.ejercicios.map((ex) => {
+                            if (ex.id !== ej.id) return ex;
+                            return { ...ex, ...partial };
+                          }) };
+                        }));
                         const updWeek = (field: string, arrKey: string, val: number | string) => {
-                          const arr = (ej as any)[arrKey] ?? [4, 4, 4, 4];
+                          const arr = [...((ej as any)[arrKey] ?? [4, 4, 4, 4])];
                           arr[sw] = val;
-                          upd({ [field]: val, [arrKey]: arr });
+                          const patch: any = { [field]: val, [arrKey]: arr };
+                          // En HIT, series y descanso se sincronizan en todo el grupo (reps quedan individuales)
+                          if (enHit && (field === "series" || field === "descansoSegundos")) {
+                            syncHitGroup(dia.id, ej.hitGroupId!, patch);
+                            return;
+                          }
+                          upd(patch);
                         };
                         return (
-                        <div key={ej.id} className="flex flex-col sm:flex-row sm:items-start gap-2 bg-white/[0.04] rounded-lg px-3 py-2 border border-white/[0.05]">
+                        <div key={ej.id} className={`flex flex-col gap-2 rounded-lg px-3 py-2 border ${enHit ? "bg-accent/[0.04] border-accent/25" : "bg-white/[0.04] border-white/[0.05]"} ${enHit && !isHitFirst ? "-mt-1 rounded-t-none border-t-0" : ""} ${enHit && !isHitLast ? "rounded-b-none" : ""}`}>
+                          {isHitFirst && (
+                            <div className="flex items-center justify-between gap-2 pb-1 border-b border-accent/15">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/25">HIT</span>
+                                <span className="text-[10px] text-white/40">{hitMembers.length} ejercicios · sin descanso entre ellos</span>
+                                {hitInvalido && <span className="text-[10px] text-amber-400">Agregá otro ejercicio</span>}
+                              </div>
+                              {puedeUsarHit && (
+                                <div className="flex items-center gap-2">
+                                  <button type="button" onClick={() => { setHitAddTarget({ diaId: dia.id, hitGroupId: ej.hitGroupId! }); setDiaActivo(dia.id); }}
+                                    className="text-[10px] text-accent hover:text-accent/80 font-medium">+ Ejercicio</button>
+                                  <button type="button" onClick={() => desagruparHit(dia.id, ej.hitGroupId!)}
+                                    className="text-[10px] text-white/35 hover:text-red-400">Desagrupar</button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="flex flex-col sm:flex-row sm:items-start gap-2">
                           <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-3">
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-white truncate">{ej.ejercicioNombre}</p>
+                              <div className="flex items-center gap-2">
+                                {enHit && <span className="text-[9px] font-semibold text-accent/80 bg-accent/10 px-1.5 py-0.5 rounded">HIT {hitIndex + 1}</span>}
+                                <p className="text-sm font-medium text-white truncate">{ej.ejercicioNombre}</p>
+                              </div>
                               <p className="text-[10px] text-white/30">{ej.grupoMuscular}</p>
                             </div>
                             <div className="flex gap-1 mt-1.5 sm:mt-0">
@@ -1379,8 +1524,30 @@ export default function RutinasPage() {
                                 value={(ej.descansoPorSemana ?? [ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos, ej.descansoSegundos])[sw]}
                                 onChange={(e) => { const v = e.target.value; const n = v === "" ? 0 : parseInt(v); if (!isNaN(n)) updWeek("descansoSegundos", "descansoPorSemana", n); }} />
                               <span className="text-[10px] text-white/30">s</span>
-                              <button onClick={() => setDias(dias.map((d) => d.id === dia.id ? { ...d, ejercicios: d.ejercicios.filter((ex) => ex.id !== ej.id) } : d))}
-                                className="text-white/20 hover:text-red-400 text-xs ml-auto sm:ml-1">✕</button>
+                              <div className="flex items-center gap-1 ml-auto sm:ml-1">
+                                <button type="button" title="Subir" onClick={() => moverEjercicio(dia.id, ej.id, -1)} className="text-white/25 hover:text-white/70 text-[10px] px-1">↑</button>
+                                <button type="button" title="Bajar" onClick={() => moverEjercicio(dia.id, ej.id, 1)} className="text-white/25 hover:text-white/70 text-[10px] px-1">↓</button>
+                                {puedeUsarHit && !enHit && (
+                                  <button type="button" title="Agrupar como HIT (luego agregá otro ejercicio)" onClick={() => activarHit(dia.id, ej.id)}
+                                    className="text-[10px] font-semibold px-2 py-1 rounded border border-accent/25 text-accent/80 hover:bg-accent/10">HIT</button>
+                                )}
+                                {puedeUsarHit && enHit && (
+                                  <button type="button" title="Quitar de este HIT" onClick={() => quitarDeHit(dia.id, ej.id)}
+                                    className="text-[10px] px-1.5 py-1 rounded text-white/35 hover:text-amber-300">Quitar HIT</button>
+                                )}
+                                <button onClick={() => {
+                                  setDias(dias.map((d) => {
+                                    if (d.id !== dia.id) return d;
+                                    const target = d.ejercicios.find((x) => x.id === ej.id);
+                                    const next = d.ejercicios.filter((x) => x.id !== ej.id);
+                                    if (target?.hitGroupId) {
+                                      const restantes = next.filter((x) => x.hitGroupId === target.hitGroupId);
+                                      if (restantes.length < 2) return { ...d, ejercicios: next.map((x) => x.hitGroupId === target.hitGroupId ? { ...x, hitGroupId: undefined } : x) };
+                                    }
+                                    return { ...d, ejercicios: next };
+                                  }));
+                                }} className="text-white/20 hover:text-red-400 text-xs">✕</button>
+                              </div>
                             </div>
                             <div className="flex items-center gap-1.5">
                               {ej.videoUrl && <a href={ej.videoUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-accent shrink-0" title={ej.videoUrl}>▶</a>}
@@ -1395,19 +1562,29 @@ export default function RutinasPage() {
                                 onChange={(e) => updWeek("notas", "notasPorSemana", e.target.value)} />
                             )}
                           </div>
+                          </div>
+                          {enHit && isHitLast && hitAddTarget?.hitGroupId === ej.hitGroupId && (
+                            <p className="text-[10px] text-accent/70 px-1">Seleccioná el siguiente ejercicio abajo para agregarlo a este HIT.</p>
+                          )}
                         </div>
                         );})}
                     </div>
 
                     {/* Exercise Search */}
                     <div>
-                      <button onClick={() => setDiaActivo(diaActivo === dia.id ? null : dia.id)}
+                      <button onClick={() => { if (diaActivo === dia.id) { setDiaActivo(null); setHitAddTarget(null); } else { setHitAddTarget(null); setDiaActivo(dia.id); } }}
                         className="btn-ghost text-xs border border-dashed border-white/[0.1] w-full py-2 rounded-lg" data-onboarding="add-exercise">
                         {diaActivo === dia.id ? "Cancelar" : "+ Agregar ejercicio"}
                       </button>
 
                       {diaActivo === dia.id && (
                         <div className="mt-2">
+                          {hitAddTarget?.diaId === dia.id && (
+                            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent/[0.06] px-3 py-2">
+                              <p className="text-[11px] text-accent">Agregando ejercicio al grupo <span className="font-semibold">HIT</span>. Elegí un ejercicio y se va a sumar a la tanda.</p>
+                              <button type="button" onClick={() => setHitAddTarget(null)} className="text-[10px] text-white/40 hover:text-white/70 shrink-0">Cancelar HIT</button>
+                            </div>
+                          )}
                           {/* Filters */}
                           <div className="flex flex-col sm:flex-row gap-2 mb-2">
                             <input className="input text-sm flex-1" placeholder="Buscar ejercicio..." value={searchText}

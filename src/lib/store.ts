@@ -132,6 +132,8 @@ export interface EjercicioRutina {
   repsPorSemana?: number[];
   descansoPorSemana?: number[];
   notasPorSemana?: string[];
+  /** Identificador de grupo HIT. Ejercicios con el mismo valor se ejecutan consecutivamente en la misma tanda. */
+  hitGroupId?: string;
 }
 
 export interface DiaRutina {
@@ -1095,6 +1097,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 repsPorSemana: ej.repsPorSemana ?? null,
                 descansoPorSemana: ej.descansoPorSemana ?? null,
                 notasPorSemana: ej.notasPorSemana ?? null,
+                hitGroupId: ej.hitGroupId ?? undefined,
               }));
             }
           } catch {}
@@ -1423,13 +1426,15 @@ export const useAppStore = create<AppState>((set, get) => {
           ejercicios: (d.workout_exercises ?? []).map((we: any) => {
             let nombre = "", grupo = "", videoUrl = "", notas = we.notes ?? "";
             let seriesPorSemana = null, repsPorSemana = null, descansoPorSemana = null, notasPorSemana = null;
+            let hitGroupId: string | undefined = undefined;
             if (typeof notas === "object" && notas !== null) {
               nombre = notas.n ?? ""; grupo = notas.g ?? ""; videoUrl = notas.v ?? "";
               seriesPorSemana = notas.sps ?? null; repsPorSemana = notas.rps ?? null;
               descansoPorSemana = notas.dps ?? null; notasPorSemana = notas.nps ?? null;
+              hitGroupId = notas.hit ?? undefined;
               notas = notas.c ?? "";
             } else {
-              try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; notas = m.c ?? ""; } } catch {}
+              try { const m = JSON.parse(notas || "{}"); if (m.n) { nombre = m.n; grupo = m.g; videoUrl = m.v ?? ""; seriesPorSemana = m.sps ?? null; repsPorSemana = m.rps ?? null; descansoPorSemana = m.dps ?? null; notasPorSemana = m.nps ?? null; hitGroupId = m.hit ?? undefined; notas = m.c ?? ""; } } catch {}
             }
             return {
               id: we.id,
@@ -1445,6 +1450,7 @@ export const useAppStore = create<AppState>((set, get) => {
               repsPorSemana,
               descansoPorSemana,
               notasPorSemana,
+              hitGroupId,
             };
           }),
         })),
