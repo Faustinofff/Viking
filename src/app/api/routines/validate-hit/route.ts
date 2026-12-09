@@ -1,6 +1,6 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { HIT_ALLOWED_COACH_EMAIL } from "@/lib/routine-hit";
+import { isHitAllowedForEmail } from "@/lib/routine-hit";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
     }
 
     const email = String(data.user.email).trim().toLowerCase();
-    const allowed = email === HIT_ALLOWED_COACH_EMAIL.toLowerCase();
+    const allowed = isHitAllowedForEmail(email);
     if (!allowed) {
       return NextResponse.json({ allowed: false, error: "HIT no está habilitado para esta cuenta." }, { status: 403 });
     }
