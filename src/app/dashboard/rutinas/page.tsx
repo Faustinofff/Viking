@@ -283,28 +283,6 @@ export default function RutinasPage() {
     }));
   };
 
-  const moverEjercicio = (diaId: string, ejercicioId: string, dir: -1 | 1) => {
-    setDias((prev) => prev.map((d) => {
-      if (d.id !== diaId) return d;
-      const arr = [...d.ejercicios];
-      const idx = arr.findIndex((x) => x.id === ejercicioId);
-      const to = idx + dir;
-      if (idx < 0 || to < 0 || to >= arr.length) return d;
-      const item = arr[idx];
-      const target = arr[to];
-      // Si ambos pertenecen al mismo HIT, permitir swap interno
-      // Si el ejercicio está en un HIT, no permitir salir del bloque (evita romper contigüidad)
-      if (item.hitGroupId) {
-        if (target.hitGroupId !== item.hitGroupId) return d; // no salir del grupo
-      } else {
-        // si el destino está dentro de un HIT, no insertar en medio
-        if (target.hitGroupId) return d;
-      }
-      const [moved] = arr.splice(idx, 1);
-      arr.splice(to, 0, moved);
-      return { ...d, ejercicios: arr };
-    }));
-  };
 
   const syncHitGroup = (diaId: string, hitGroupId: string, patch: Partial<EjercicioRutina>) => {
     // Sincroniza series/descanso en todos los miembros del grupo HIT
@@ -1477,29 +1455,39 @@ export default function RutinasPage() {
                         <div key={ej.id} className={`flex flex-col gap-2 rounded-lg px-3 py-2 border ${enHit ? "bg-accent/[0.04] border-accent/25" : "bg-white/[0.04] border-white/[0.05]"} ${enHit && !isHitFirst ? "-mt-1 rounded-t-none border-t-0" : ""} ${enHit && !isHitLast ? "rounded-b-none" : ""}`}>
                           {isHitFirst && (
                             <div className="flex items-center justify-between gap-2 pb-1 border-b border-accent/15">
-                              <div className="flex items-center gap-2">
-                                <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/25">HIT</span>
-                                <span className="text-[10px] text-white/40">{hitMembers.length} ejercicios · sin descanso entre ellos</span>
-                                {hitInvalido && <span className="text-[10px] text-amber-400">Agregá otro ejercicio</span>}
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/25 shrink-0">HIT</span>
                               </div>
                               {puedeUsarHit && (
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <button type="button" onClick={() => { setHitAddTarget({ diaId: dia.id, hitGroupId: ej.hitGroupId! }); setDiaActivo(dia.id); }}
-                                    className="text-[10px] text-accent hover:text-accent/80 font-medium">+ Ejercicio</button>
+                                    className="text-[10px] font-semibold px-2.5 py-1 rounded-md bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors">+ Ejercicio</button>
                                   <button type="button" onClick={() => desagruparHit(dia.id, ej.hitGroupId!)}
-                                    className="text-[10px] text-white/35 hover:text-red-400">Desagrupar</button>
+                                    className="text-[10px] font-semibold px-2.5 py-1 rounded-md bg-red-500/10 text-red-400 border border-red-500/25 hover:bg-red-500/20 transition-colors">Desagrupar</button>
                                 </div>
                               )}
                             </div>
                           )}
                           <div className="flex flex-col sm:flex-row sm:items-start gap-2">
                           <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-3">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                {enHit && <span className="text-[9px] font-semibold text-accent/80 bg-accent/10 px-1.5 py-0.5 rounded">HIT {hitIndex + 1}</span>}
-                                <p className="text-sm font-medium text-white truncate">{ej.ejercicioNombre}</p>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    {enHit && <span className="text-[9px] font-semibold text-accent/80 bg-accent/10 px-1.5 py-0.5 rounded shrink-0">HIT {hitIndex + 1}</span>}
+                                    <p className="text-sm font-medium text-white truncate">{ej.ejercicioNombre}</p>
+                                  </div>
+                                  <p className="text-[10px] text-white/30">{ej.grupoMuscular}</p>
+                                </div>
+                                {puedeUsarHit && !enHit && (
+                                  <button type="button" title="Agrupar como HIT (luego agregá otro ejercicio)" onClick={() => activarHit(dia.id, ej.id)}
+                                    className="sm:hidden shrink-0 self-start text-[10px] font-semibold px-2.5 py-1 rounded-md border border-accent/30 text-accent bg-accent/10 hover:bg-accent/20 transition-colors">HIT</button>
+                                )}
+                                {puedeUsarHit && enHit && (
+                                  <button type="button" title="Quitar de este HIT" onClick={() => quitarDeHit(dia.id, ej.id)}
+                                    className="sm:hidden shrink-0 self-start text-[10px] px-2 py-1 rounded-md text-white/40 hover:text-amber-300 hover:bg-white/[0.05] transition-colors">Quitar HIT</button>
+                                )}
                               </div>
-                              <p className="text-[10px] text-white/30">{ej.grupoMuscular}</p>
                             </div>
                             <div className="flex gap-1 mt-1.5 sm:mt-0">
                               {[0, 1, 2, 3].map((w) => (
@@ -1525,15 +1513,13 @@ export default function RutinasPage() {
                                 onChange={(e) => { const v = e.target.value; const n = v === "" ? 0 : parseInt(v); if (!isNaN(n)) updWeek("descansoSegundos", "descansoPorSemana", n); }} />
                               <span className="text-[10px] text-white/30">s</span>
                               <div className="flex items-center gap-1 ml-auto sm:ml-1">
-                                <button type="button" title="Subir" onClick={() => moverEjercicio(dia.id, ej.id, -1)} className="text-white/25 hover:text-white/70 text-[10px] px-1">↑</button>
-                                <button type="button" title="Bajar" onClick={() => moverEjercicio(dia.id, ej.id, 1)} className="text-white/25 hover:text-white/70 text-[10px] px-1">↓</button>
                                 {puedeUsarHit && !enHit && (
                                   <button type="button" title="Agrupar como HIT (luego agregá otro ejercicio)" onClick={() => activarHit(dia.id, ej.id)}
-                                    className="text-[10px] font-semibold px-2 py-1 rounded border border-accent/25 text-accent/80 hover:bg-accent/10">HIT</button>
+                                    className="hidden sm:inline-flex text-[10px] font-semibold px-2.5 py-1 rounded-md border border-accent/30 text-accent bg-accent/10 hover:bg-accent/20 transition-colors">HIT</button>
                                 )}
                                 {puedeUsarHit && enHit && (
                                   <button type="button" title="Quitar de este HIT" onClick={() => quitarDeHit(dia.id, ej.id)}
-                                    className="text-[10px] px-1.5 py-1 rounded text-white/35 hover:text-amber-300">Quitar HIT</button>
+                                    className="hidden sm:inline-flex text-[10px] px-2 py-1 rounded-md text-white/40 hover:text-amber-300 hover:bg-white/[0.05] transition-colors">Quitar HIT</button>
                                 )}
                                 <button onClick={() => {
                                   setDias(dias.map((d) => {
@@ -1546,7 +1532,7 @@ export default function RutinasPage() {
                                     }
                                     return { ...d, ejercicios: next };
                                   }));
-                                }} className="text-white/20 hover:text-red-400 text-xs">✕</button>
+                                }} className="text-white/20 hover:text-red-400 text-xs px-1" title="Quitar ejercicio">✕</button>
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5">
