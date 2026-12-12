@@ -9,10 +9,11 @@ const DEMO_CSS = `
 .vkd-wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:40px}
 .vkd-title{font-size:clamp(28px,4.4vw,52px);line-height:1.08;letter-spacing:-.02em;margin:0;font-weight:800;text-align:center;text-wrap:balance;padding:0 16px}
 .vkd-title span{color:#1fc4a2}
-.vkd-stage{display:flex;flex-direction:column;align-items:center}
+.vkd-stage{--ph-w:390px;--ph-h:812px;--ph-scale:1;width:calc(var(--ph-w) * var(--ph-scale));height:calc(var(--ph-h) * var(--ph-scale));display:flex;align-items:flex-start;justify-content:center}
 
 /* ---------- teléfono ---------- */
-.ph{position:relative;width:390px;height:812px;border-radius:52px;padding:11px;background:#16161a;
+.ph{position:relative;width:390px;height:812px;border-radius:52px;padding:11px;background:#16161a;flex:none;
+  transform:scale(var(--ph-scale));transform-origin:top center;
   box-shadow:0 0 0 2px #2a2a30,0 40px 90px rgba(0,0,0,.6),0 0 90px rgba(18,160,130,.16)}
 .ph:before{content:"";position:absolute;top:19px;left:50%;transform:translateX(-50%);width:104px;height:28px;border-radius:20px;background:#000;z-index:60}
 .app{position:relative;width:100%;height:100%;border-radius:42px;overflow:hidden;
@@ -201,13 +202,11 @@ h3.t{font-size:25px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em}
 @keyframes vkb{0%,100%{box-shadow:0 0 0 0 rgba(18,160,130,.55)}60%{box-shadow:0 0 0 10px rgba(18,160,130,0)}}
 
 @media(max-width:900px){.vkd{padding:48px 0 60px}.vkd-wrap{gap:28px}}
-@media(max-width:430px){
-  .ph{width:100vw;max-width:100vw;height:min(812px,calc(100svh - 24px));border-radius:0;padding:0;box-shadow:none}
-  .ph:before{display:none}
-  .app{border-radius:0}
-  .statusb{display:none}
-  .hdr{padding-top:16px;height:86px}.view{top:86px}.sess-top{top:86px}.sview{top:174px}
-  .tip{top:98px}
+/* En celular la demo se achica completa (marco de iPhone incluido) en lugar de ocupar toda la pantalla */
+@media(max-width:430px){.vkd-stage{--ph-scale:.82}}
+@media(max-width:360px){.vkd-stage{--ph-scale:.72}}
+@supports (width:calc(1px * tan(atan2(1px,1px)))){
+  .vkd-stage{--ph-scale:min(1,tan(atan2(calc(100vw - 32px),var(--ph-w))))}
 }
 @media(prefers-reduced-motion:reduce){.vkd *{animation:none!important;transition:none!important}}
 `;
