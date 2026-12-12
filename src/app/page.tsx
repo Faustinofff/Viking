@@ -1,11 +1,10 @@
 "use client";
-import { useState, useEffect, useLayoutEffect, useRef, ReactNode } from "react";
+import { useState, useEffect, useRef, ReactNode } from "react";
 import Link from "next/link";
 import BeforeAfterSlider from "@/components/before-after-slider";
+import AppAlumnoDemo from "@/components/app-alumno-demo";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 import { formatearPrecio, IA_ADDON_PRECIO, IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
-
-const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function FadeIn({ children, delay = 0, className = "" }: { children: ReactNode; delay?: number; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -47,35 +46,6 @@ function ExpandHint({ label = "Ampliar" }: { label?: string }) {
       </svg>
       {label}
     </span>
-  );
-}
-
-function LaptopFrame({ src, alt, ratio = 1.78, onClick }: { src: string; alt: string; ratio?: number; onClick?: () => void }) {
-  return (
-    <div className="relative mx-auto w-full max-w-4xl cursor-pointer group" onClick={onClick}>
-      <div className="relative rounded-xl sm:rounded-2xl overflow-hidden border border-white/[0.1] bg-bg-secondary shadow-2xl shadow-black/60 transition-transform duration-300 group-hover:scale-[1.005]">
-        <Chrome />
-        <div className="w-full bg-black" style={{ aspectRatio: String(ratio), maxHeight: "75vh" }}>
-          <img src={src} alt={alt} className="w-full h-full object-contain block" />
-        </div>
-      </div>
-      <ExpandHint />
-    </div>
-  );
-}
-
-function PhoneFrame({ src, alt, large = false, onClick }: { src: string; alt: string; large?: boolean; onClick?: () => void }) {
-  return (
-    <div className="relative mx-auto w-full max-w-[340px] sm:max-w-[400px] cursor-pointer group" onClick={onClick}>
-      <div className={`rounded-[2rem] sm:rounded-[2.5rem] border-2 bg-black shadow-2xl shadow-black/50 transition-transform duration-300 group-hover:scale-[1.01] ${large ? "border-accent/25 shadow-glow" : "border-white/[0.1]"}`}>
-        <div className="p-2 sm:p-3">
-          <div className="aspect-[9/16]">
-            <img src={src} alt={alt} className="w-full h-full object-contain block rounded-lg" />
-          </div>
-        </div>
-      </div>
-      <ExpandHint />
-    </div>
   );
 }
 
@@ -150,139 +120,6 @@ function Lightbox({ media, onClose }: { media: { src: string; alt: string; kind:
     </div>
   );
 }
-
-function Chevron({ dir }: { dir: "left" | "right" }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 sm:h-6 sm:w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      {dir === "left" ? <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /> : <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />}
-    </svg>
-  );
-}
-
-type Shot = { src: string; title: string; desc: string; large?: boolean; ratio?: number };
-
-function Carousel({ items, frame, onImage }: { items: Shot[]; frame: "laptop" | "phone"; onImage: (src: string, alt: string) => void }) {
-  const n = items.length;
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [height, setHeight] = useState<number>();
-  const touchX = useRef<number | null>(null);
-  const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
-
-  const goTo = (k: number) => setIndex(((k % n) + n) % n);
-  const move = (delta: number) => setIndex((p) => (p + delta + n) % n);
-
-  useEffect(() => {
-    if (paused || n <= 1) return;
-    const t = setTimeout(() => setIndex((p) => (p + 1) % n), 6000);
-    return () => clearTimeout(t);
-  }, [index, paused, n]);
-
-  useEffect(() => {
-    items.forEach((it) => { const img = new Image(); img.src = it.src; });
-  }, [items]);
-
-  useIsoLayoutEffect(() => {
-    const el = slideRefs.current[index];
-    if (el) setHeight(el.offsetHeight);
-  }, [index]);
-
-  useEffect(() => {
-    const onResize = () => {
-      const el = slideRefs.current[index];
-      if (el) setHeight(el.offsetHeight);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [index]);
-
-  const active = items[index];
-
-  return (
-    <div className="relative" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-      <div
-        className="w-full"
-        onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
-        onTouchEnd={(e) => {
-          if (touchX.current === null) return;
-          const dx = e.changedTouches[0].clientX - touchX.current;
-          if (Math.abs(dx) > 50) move(dx < 0 ? 1 : -1);
-          touchX.current = null;
-        }}
-      >
-        <div
-          className="relative w-full overflow-hidden"
-          style={{ height: height !== undefined ? `${height}px` : undefined, transition: "height 560ms cubic-bezier(0.4, 0, 0.2, 1)" }}
-        >
-          {items.map((it, k) => (
-            <div
-              key={it.src}
-              ref={(el) => { slideRefs.current[k] = el; }}
-              aria-hidden={k !== index}
-              className={`absolute inset-x-0 top-0 flex justify-center will-change-[opacity] ${k === index ? "opacity-100" : "opacity-0 pointer-events-none"}`}
-              style={{ transition: "opacity 560ms cubic-bezier(0.4, 0, 0.2, 1)" }}
-            >
-              {frame === "laptop" ? (
-                <LaptopFrame src={it.src} alt={it.title} ratio={it.ratio} onClick={() => { if (k === index) onImage(it.src, it.title); }} />
-              ) : (
-                <PhoneFrame src={it.src} alt={it.title} large={it.large} onClick={() => { if (k === index) onImage(it.src, it.title); }} />
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="text-center mt-8 sm:mt-10 max-w-2xl mx-auto min-h-[6.5rem] sm:min-h-[6rem]" aria-live="polite">
-        <div key={index} className="animate-caption-in">
-          <h3 className="text-2xl sm:text-3xl font-bold text-white mb-3">{active.title}</h3>
-          <p className="text-base sm:text-lg text-white/50 leading-relaxed">{active.desc}</p>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-center gap-4 sm:gap-6 mt-6">
-        <button
-          type="button"
-          onClick={() => move(-1)}
-          aria-label="Anterior"
-          className="shrink-0 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-white/60 hover:text-white flex items-center justify-center transition-colors"
-        >
-          <Chevron dir="left" />
-        </button>
-        <div className="flex items-center gap-2.5">
-          {items.map((it, k) => (
-            <button
-              key={it.title}
-              type="button"
-              onClick={() => goTo(k)}
-              aria-label={`Ir a ${it.title}`}
-              aria-current={k === index}
-              className={`h-2 rounded-full transition-all duration-300 ${k === index ? "w-6 bg-accent" : "w-2 bg-white/20 hover:bg-white/40"}`}
-            />
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => move(1)}
-          aria-label="Siguiente"
-          className="shrink-0 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-white/60 hover:text-white flex items-center justify-center transition-colors"
-        >
-          <Chevron dir="right" />
-        </button>
-      </div>
-
-      <p className="text-center text-white/30 text-xs mt-5">Tocá una imagen para ampliarla</p>
-    </div>
-  );
-}
-
-const studentShots = [
-  { src: "/images/landing/inicioAlumno.webp", title: "Inicio del alumno", desc: "Rutina de hoy, nutrición, peso, agua, racha y progreso semanal en una sola pantalla." },
-  { src: "/images/landing/entrenosAlumno1.webp", title: "Entrenos diarios", desc: "Cada día con su entrenamiento listo. Solo abrí y empezá." },
-  { src: "/images/landing/entrenosAlumno2.webp", title: "Sesión de entrenamiento", desc: "Ejercicio guiado con indicaciones semanales y tutorial. Al terminar cada serie, el temporizador de descanso arranca solo.", large: true },
-  { src: "/images/landing/nutricion.webp", title: "Nutrición diaria", desc: "El plan de comidas del día siempre disponible. Sabé qué comer en cada momento." },
-  { src: "/images/landing/progresoAlumno.webp", title: "Progreso automático", desc: "Peso, agua y entrenos completados. Cada actualización se refleja al instante en el coach." },
-  { src: "/images/landing/AlumnoIA.webp", title: "Asistente IA", desc: "Consultá dudas de entrenamiento, ejercicios o nutrición. Respuestas al instante." },
-];
 
 const benefits = [
   { title: "Tu propio logo", desc: "Tu nombre e ícono de la app. Tus alumnos abren la app y ven tu marca, no la nuestra." },
@@ -524,23 +361,8 @@ export default function LandingPage() {
           </FadeIn>
         </div>
       </section>
-      {/* ─── SECTION 3: STUDENT EXPERIENCE ─── */}
-      <section className="py-24 sm:py-32 px-6 border-t border-white/[0.04]">
-        <div className="max-w-6xl mx-auto">
-          <FadeIn className="text-center mb-16 sm:mb-24">
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight tracking-tight">
-              Tus alumnos ya no reciben una rutina.
-            </h2>
-            <p className="text-3xl sm:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-accent to-accent/60 mt-2">
-              Reciben una experiencia de entrenamiento.
-            </p>
-          </FadeIn>
-
-          <FadeIn delay={100}>
-            <Carousel items={studentShots} frame="phone" onImage={(src, alt) => setLightbox({ src, alt, kind: "image" })} />
-          </FadeIn>
-        </div>
-      </section>
+      {/* ─── SECTION 3: DEMO INTERACTIVA DE LA APP DEL ALUMNO ─── */}
+      <AppAlumnoDemo />
 
       {/* ─── SECTION 4: BEFORE / AFTER SLIDER ─── */}
       <section className="py-24 sm:py-32 px-6 border-t border-white/[0.04]">
