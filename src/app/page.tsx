@@ -430,7 +430,7 @@ export default function LandingPage() {
           <FadeIn delay={100}>
             <VideoFrame
               src="/videos/coach-demo.mp4"
-              ratio={1.68}
+              ratio={16 / 9}
               onClick={() => setLightbox({ src: "/videos/coach-demo.mp4", alt: "Recorrido del sistema", kind: "video" })}
             />
           </FadeIn>
@@ -451,29 +451,33 @@ export default function LandingPage() {
           </FadeIn>
 
           <FadeIn delay={100}>
-            <div className="relative mx-auto w-full" style={{ maxWidth: "min(100%, calc(78svh * 840 / 1484))" }}>
-              <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-accent/20 bg-black shadow-2xl shadow-black/60 ring-1 ring-white/[0.06]">
-                <div className="pointer-events-none absolute -inset-px z-[1] rounded-2xl sm:rounded-3xl bg-gradient-to-b from-accent/10 via-transparent to-transparent" />
-                <div className="relative w-full bg-black" style={{ aspectRatio: "840 / 1484" }}>
-                  <video
-                    ref={assistantVideoRef}
-                    className="pointer-events-none absolute inset-0 block h-full w-full select-none object-contain bg-black"
-                    muted
-                    loop
-                    playsInline
-                    preload="metadata"
-                    poster="/videos/asistente-viking-poster.jpg"
-                    disablePictureInPicture
-                    disableRemotePlayback
-                    controlsList="nodownload noplaybackrate noremoteplayback nofullscreen"
-                    tabIndex={-1}
-                    aria-hidden="true"
-                  >
-                    <source src="/videos/asistente-viking.mp4" type="video/mp4" />
-                  </video>
-                </div>
+            <div className="relative mx-auto w-full" style={{ maxWidth: "min(100%, calc(78svh * 740 / 1400))" }}>
+              {/* Recorte exacto a la silueta del celular: el video original (840x1484)
+                  trae bandas negras (50px a los lados, 42px arriba/abajo). El contenedor
+                  mide 740x1400 y el video se escala 113.51% x 106% y se desplaza
+                  -6.7568% / -3% para que coincida con el marco del teléfono. */}
+              <div
+                className="relative w-full overflow-hidden"
+                style={{ aspectRatio: "740 / 1400", borderRadius: "14.78% / 7.81%" }}
+              >
+                <video
+                  ref={assistantVideoRef}
+                  className="pointer-events-none absolute block max-w-none select-none"
+                  style={{ width: "113.51%", height: "106%", left: "-6.7568%", top: "-3%" }}
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  poster="/videos/asistente-viking-poster.jpg"
+                  disablePictureInPicture
+                  disableRemotePlayback
+                  controlsList="nodownload noplaybackrate noremoteplayback nofullscreen"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                >
+                  <source src="/videos/asistente-viking.mp4" type="video/mp4" />
+                </video>
               </div>
-              <div className="pointer-events-none absolute -inset-4 -z-10 rounded-[2rem] bg-accent/[0.07] blur-2xl" />
             </div>
           </FadeIn>
 
