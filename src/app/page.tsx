@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode } from "react";
 import Link from "next/link";
+import BeforeAfterSlider from "@/components/before-after-slider";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 import { formatearPrecio, IA_ADDON_PRECIO, IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
 
@@ -283,9 +284,6 @@ const studentShots = [
   { src: "/images/landing/AlumnoIA.webp", title: "Asistente IA", desc: "Consultá dudas de entrenamiento, ejercicios o nutrición. Respuestas al instante." },
 ];
 
-const traditional = ["Excel / PDF", "WhatsApp", "Rutinas perdidas", "Seguimiento manual", "Sin app para alumnos", "Escribí uno por uno"];
-const viking = ["Plataforma profesional", "App guiada para alumnos", "Todo organizado por alumno", "Progreso automático", "Experiencia premium", "Comunicación en un clic"];
-
 const benefits = [
   { title: "Tu propio logo", desc: "Tu nombre e ícono de la app. Tus alumnos abren la app y ven tu marca, no la nuestra." },
   { title: "Tu propia página web", desc: "Una web con tu información e imágenes, lista para compartir en tu Instagram y atraer más alumnos." },
@@ -415,6 +413,36 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ─── SECTION 1.5: ECOSISTEMA COACH + ALUMNO ─── */}
+      <section className="py-24 sm:py-32 px-6">
+        <div className="max-w-5xl mx-auto">
+          <FadeIn className="text-center">
+            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight max-w-3xl mx-auto">
+              Vos armás el plan en segundos.{" "}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent to-accent/60">
+                Tu alumno entrena desde tu app.
+              </span>
+            </h2>
+            <p className="text-base sm:text-lg text-white/50 mt-4 max-w-2xl mx-auto leading-relaxed">
+              Creá y asigná rutinas desde tu celular y se sincronizan al instante en la app de cada alumno con videos tutoriales incluidos.
+            </p>
+          </FadeIn>
+
+          <FadeIn delay={150}>
+            <div className="mt-12 sm:mt-16 flex justify-center">
+              <img
+                src="/images/landing/viking-dual-phones.png"
+                alt="App Viking: vista del coach y vista del alumno en dos celulares"
+                className="w-full max-w-[560px] h-auto select-none object-contain drop-shadow-[0_28px_60px_rgba(0,0,0,0.55)]"
+                draggable={false}
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+          </FadeIn>
+        </div>
+      </section>
+
       {/* ─── SECTION 2: COACH SHOWCASE ─── */}
       <section className="py-24 sm:py-32 px-6">
         <div className="max-w-6xl mx-auto">
@@ -514,41 +542,24 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ─── SECTION 4: COMPARISON ─── */}
+      {/* ─── SECTION 4: BEFORE / AFTER SLIDER ─── */}
       <section className="py-24 sm:py-32 px-6 border-t border-white/[0.04]">
         <div className="max-w-5xl mx-auto">
-          <FadeIn className="text-center mb-16">
+          <FadeIn className="text-center mb-12 sm:mb-16">
             <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Coaching tradicional vs. Viking
+              De Excel a Viking en segundos
             </h2>
+            <p className="text-base sm:text-lg text-white/50 mt-4 max-w-2xl mx-auto leading-relaxed">
+              Deslizá para ver la diferencia entre mandar una planilla incómoda y entregar una experiencia profesional.
+            </p>
           </FadeIn>
 
-          <FadeIn delay={100}>
-            <div className="grid grid-cols-2 gap-0 rounded-2xl overflow-hidden border border-white/[0.06]">
-              <div className="p-6 sm:p-8 bg-white/[0.02]">
-                <h3 className="text-lg sm:text-xl font-bold text-white/30 mb-6">Coaching Tradicional</h3>
-                <ul className="space-y-4">
-                  {traditional.map((item) => (
-                    <li key={item} className="flex items-start gap-3 text-sm sm:text-base text-white/40">
-                      <span className="text-red-400/60 mt-0.5 shrink-0">✕</span>
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div className="p-6 sm:p-8 bg-accent/[0.03] border-l border-white/[0.06]">
-                <h3 className="text-lg sm:text-xl font-bold text-accent mb-6">Viking</h3>
-                <ul className="space-y-4">
-                  {viking.map((item) => (
-                    <li key={item} className="flex items-start gap-3 text-sm sm:text-base text-white">
-                      <span className="text-accent mt-0.5 shrink-0">✓</span>
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </FadeIn>
+          <BeforeAfterSlider
+            beforeSrc="/images/landing/slider-excel-before.jpg"
+            afterSrc="/images/landing/slider-viking-after.jpg"
+            beforeLabel="Antes: Excel"
+            afterLabel="Con Viking"
+          />
         </div>
       </section>
 
