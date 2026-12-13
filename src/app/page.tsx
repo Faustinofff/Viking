@@ -138,7 +138,15 @@ export default function LandingPage() {
     const video = assistantVideoRef.current;
     if (!video) return;
 
+    // iOS (Ahorro de energía) y el navegador interno de Instagram pueden
+    // rechazar el autoplay aunque el video esté muteado. Lo dejamos listo y
+    // reintentamos al primer gesto del usuario para que arranque igual.
+    video.muted = true;
+    video.setAttribute("muted", "");
+
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let inView = false;
+    let onGesture: (() => void) | null = null;
 
     const resetVideo = () => {
       video.pause();
@@ -149,31 +157,77 @@ export default function LandingPage() {
       }
     };
 
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(() => {
-            const playPromise = video.play();
-            if (playPromise && typeof playPromise.catch === "function") {
-              playPromise.catch(() => {});
-            }
-          }, 1000);
-        } else {
-          if (timer) {
-            clearTimeout(timer);
-            timer = null;
-          }
-          resetVideo();
+    const tryPlay = () => {
+      if (!inView || !video.paused) return;
+      video.muted = true;
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
+    };
+
+    const armGesture = () => {
+      if (onGesture) return;
+      onGesture = () => tryPlay();
+      ["pointerdown", "touchstart", "touchend", "keydown", "click"].forEach((ev) =>
+        window.addEventListener(ev, onGesture as EventListener, { passive: true })
+      );
+    };
+
+    const setInView = (next: boolean) => {
+      if (next === inView) return;
+      inView = next;
+      if (next) {
+        armGesture();
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(tryPlay, 800);
+      } else {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
         }
-      },
-      { threshold: 0.35 }
+        resetVideo();
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setInView(entry.isIntersecting && entry.intersectionRatio >= 0.3),
+      { threshold: [0, 0.3, 0.6, 1] }
     );
 
+    // Respaldo por scroll: algunos navegadores embebidos no reportan bien el
+    // IntersectionObserver. Usamos el mismo criterio de visibilidad.
+    const onScroll = () => {
+      const rect = video.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const visible = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+      setInView(rect.height > 0 && visible / rect.height >= 0.3);
+    };
+
+    const onCanPlay = () => tryPlay();
+    const onVisibility = () => {
+      if (!document.hidden) tryPlay();
+    };
+
     observer.observe(video);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    video.addEventListener("canplay", onCanPlay);
+    document.addEventListener("visibilitychange", onVisibility);
+    onScroll();
+
     return () => {
       if (timer) clearTimeout(timer);
+      if (onGesture) {
+        ["pointerdown", "touchstart", "touchend", "keydown", "click"].forEach((ev) =>
+          window.removeEventListener(ev, onGesture as EventListener)
+        );
+      }
       observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      video.removeEventListener("canplay", onCanPlay);
+      document.removeEventListener("visibilitychange", onVisibility);
       resetVideo();
     };
   }, []);
