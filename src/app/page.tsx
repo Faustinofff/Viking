@@ -181,7 +181,10 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen bg-bg-primary flex flex-col">
       {/* ─── HERO ─── */}
-      <section className="relative min-h-screen flex flex-col">
+      {/* min-h-screen (100vh) queda como fallback; en iOS Safari 100vh incluye
+          la barra de direcciones y descuadra la composición del hero, así que
+          usamos 100svh cuando el navegador lo soporta (iOS 15.4+, Safari/IG). */}
+      <section className="relative min-h-screen flex flex-col" style={{ minHeight: "100svh" }}>
         <div className="absolute inset-0">
           <img
             src="/images/landing/hero-desktop.webp"
