@@ -165,7 +165,8 @@ const DEMO_CSS = `
 .vkd-extop .num{font-size:6.5px;font-weight:800;color:var(--mut)}
 .vkd-extop b{font-size:10.5px;font-weight:800;letter-spacing:-.02em;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vkd-extop .tg{font-size:5.5px;font-weight:800;color:var(--ac);background:var(--pill);padding:1.5px 5px;border-radius:999px;flex:none}
-.vkd-spec{font-size:7px;font-weight:700;color:var(--mut);margin-bottom:5px}
+.vkd-spec{display:inline-flex;align-items:center;font-size:6.5px;font-weight:800;color:var(--ac);
+  background:var(--pill);border-radius:999px;padding:2px 6px;margin-bottom:7px}
 .vkd-actions{display:grid;grid-template-columns:1fr 1.35fr auto;gap:3px;margin-bottom:2px}
 .vkd-act{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:5px 3px;
   font-size:6.5px;font-weight:800;font-family:inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
