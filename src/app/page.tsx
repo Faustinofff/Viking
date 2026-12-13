@@ -146,7 +146,7 @@ export default function LandingPage() {
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let inView = false;
-    let onGesture: (() => void) | null = null;
+    const gestures = ["pointerdown", "touchstart", "touchend", "keydown", "click"];
 
     const resetVideo = () => {
       video.pause();
@@ -157,8 +157,17 @@ export default function LandingPage() {
       }
     };
 
+    // Proporción del video realmente visible en la pantalla (0 a 1).
+    const visibleRatio = () => {
+      const rect = video.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      if (!rect.height) return 0;
+      return Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0)) / rect.height;
+    };
+
     const tryPlay = () => {
-      if (!inView || !video.paused) return;
+      if (!video.paused) return;
+      if (visibleRatio() < 0.3) return;
       video.muted = true;
       const playPromise = video.play();
       if (playPromise && typeof playPromise.catch === "function") {
@@ -166,68 +175,66 @@ export default function LandingPage() {
       }
     };
 
-    const armGesture = () => {
-      if (onGesture) return;
-      onGesture = () => tryPlay();
-      ["pointerdown", "touchstart", "touchend", "keydown", "click"].forEach((ev) =>
-        window.addEventListener(ev, onGesture as EventListener, { passive: true })
-      );
-    };
-
-    const setInView = (next: boolean) => {
-      if (next === inView) return;
-      inView = next;
-      if (next) {
-        armGesture();
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(tryPlay, 800);
-      } else {
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
+    // Un solo punto de sincronización: lo llaman el observer, el scroll, el
+    // intervalo, el gesto, `canplay` y `visibilitychange`.
+    const sync = () => {
+      const visible = visibleRatio() >= 0.3;
+      if (!visible) {
+        if (inView) {
+          inView = false;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          resetVideo();
         }
-        resetVideo();
+        return;
       }
+      if (!inView) {
+        inView = true;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(tryPlay, 600);
+        return;
+      }
+      // Sigue visible pero puede estar pausado porque el navegador bloqueó el
+      // autoplay (iOS con Ahorro de energía, navegador de Instagram, etc.).
+      tryPlay();
     };
 
-    const observer = new IntersectionObserver(
-      ([entry]) => setInView(entry.isIntersecting && entry.intersectionRatio >= 0.3),
-      { threshold: [0, 0.3, 0.6, 1] }
-    );
+    const onGesture = () => tryPlay();
 
-    // Respaldo por scroll: algunos navegadores embebidos no reportan bien el
-    // IntersectionObserver. Usamos el mismo criterio de visibilidad.
-    const onScroll = () => {
-      const rect = video.getBoundingClientRect();
-      const vh = window.innerHeight || document.documentElement.clientHeight;
-      const visible = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
-      setInView(rect.height > 0 && visible / rect.height >= 0.3);
-    };
-
-    const onCanPlay = () => tryPlay();
     const onVisibility = () => {
-      if (!document.hidden) tryPlay();
+      if (!document.hidden) sync();
     };
 
-    observer.observe(video);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    video.addEventListener("canplay", onCanPlay);
+    const observer =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(() => sync(), { threshold: [0, 0.3, 0.6, 1] })
+        : null;
+    if (observer) observer.observe(video);
+
+    // El intervalo cubre WebViews que no emiten `scroll`/IntersectionObserver:
+    // si el video entra en pantalla y sigue pausado, reintenta solo.
+    const interval = setInterval(sync, 800);
+
+    window.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("resize", sync);
+    video.addEventListener("canplay", tryPlay);
+    video.addEventListener("loadedmetadata", sync);
     document.addEventListener("visibilitychange", onVisibility);
-    onScroll();
+    gestures.forEach((ev) => window.addEventListener(ev, onGesture, { passive: true }));
+    sync();
 
     return () => {
       if (timer) clearTimeout(timer);
-      if (onGesture) {
-        ["pointerdown", "touchstart", "touchend", "keydown", "click"].forEach((ev) =>
-          window.removeEventListener(ev, onGesture as EventListener)
-        );
-      }
-      observer.disconnect();
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      video.removeEventListener("canplay", onCanPlay);
+      clearInterval(interval);
+      if (observer) observer.disconnect();
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      video.removeEventListener("canplay", tryPlay);
+      video.removeEventListener("loadedmetadata", sync);
       document.removeEventListener("visibilitychange", onVisibility);
+      gestures.forEach((ev) => window.removeEventListener(ev, onGesture));
       resetVideo();
     };
   }, []);
