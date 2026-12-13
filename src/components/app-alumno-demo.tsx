@@ -4,19 +4,19 @@ import { useEffect, useRef } from "react";
 
 const DEMO_CSS = `
 .vkd{--pg:#09090a;--pgtxt:#f4f4f5;--pgmut:#9a9aa1;--accp:#12a082;
+  position:relative;overflow:hidden;
   background:var(--pg);color:var(--pgtxt);padding:72px 16px 80px;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif}
 .vkd *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .vkd-wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:40px}
 .vkd-title{font-size:clamp(28px,4.4vw,52px);line-height:1.08;letter-spacing:-.02em;margin:0;font-weight:800;text-align:center;text-wrap:balance;padding:0 16px}
 .vkd-title span{color:#1fc4a2}
-.vkd-stage{--ph-w:390px;--ph-h:812px;--ph-scale:1;width:calc(var(--ph-w) * var(--ph-scale));height:calc(var(--ph-h) * var(--ph-scale));display:flex;align-items:flex-start;justify-content:center}
+.vkd-stage{position:relative;width:100%;max-width:340px;margin:0 auto}
 
 /* ---------- teléfono ---------- */
-.vkd .ph{position:relative;width:390px;height:812px;border-radius:52px;padding:11px;background:#16161a;flex:none;
-  transform:scale(var(--ph-scale));transform-origin:top center;
-  box-shadow:0 0 0 2px #2a2a30,0 40px 90px rgba(0,0,0,.6),0 0 90px rgba(18,160,130,.16)}
+.vkd .ph{position:relative;width:100%;aspect-ratio:390 / 812;border-radius:36px;border:6px solid #1f2422;background:#0e1110;overflow:hidden;flex:none;
+  box-shadow:0 25px 50px -12px rgba(0,0,0,.6)}
 .vkd .ph:before{content:"";position:absolute;top:19px;left:50%;transform:translateX(-50%);width:104px;height:28px;border-radius:20px;background:#000;z-index:60}
-.vkd .app{position:relative;width:100%;height:100%;border-radius:42px;overflow:hidden;
+.vkd .app{position:relative;width:100%;height:100%;border-radius:30px;overflow:hidden;
   --bg:#111112;--card:#1f1e1f;--card2:#282829;--line:rgba(255,255,255,.07);--tx:#f2f2f3;--mu:#8e8e93;--ac:#12a082;--act:#22c3a2;--acs:rgba(18,160,130,.2);
   --nav:rgba(34,34,36,.82);--shade:rgba(0,0,0,.62);--blue:#34a8dc;--done:rgba(18,160,130,.2);
   background:var(--bg);color:var(--tx);font-size:14px;transition:background .25s,color .25s}
@@ -202,12 +202,10 @@ const DEMO_CSS = `
 @keyframes vkb{0%,100%{box-shadow:0 0 0 0 rgba(18,160,130,.55)}60%{box-shadow:0 0 0 10px rgba(18,160,130,0)}}
 
 @media(max-width:900px){.vkd{padding:48px 0 60px}.vkd-wrap{gap:28px}}
-/* En celular la demo se achica completa (marco de iPhone incluido) en lugar de ocupar toda la pantalla */
-@media(max-width:430px){.vkd-stage{--ph-scale:.82}}
-@media(max-width:360px){.vkd-stage{--ph-scale:.72}}
-@supports (width:calc(1px * tan(atan2(1px,1px)))){
-  .vkd-stage{--ph-scale:min(1,tan(atan2(calc(100vw - 32px),var(--ph-w))))}
-}
+/* El marco del teléfono se mantiene contenido y centrado: en celular mide como
+   máximo 340px de ancho y en pantallas grandes recupera los 390px originales.
+   No se aplica ningún transform/scale sobre la demo. */
+@media(min-width:640px){.vkd-stage{max-width:390px}}
 @media(prefers-reduced-motion:reduce){.vkd *{animation:none!important;transition:none!important}}`;
 
 // yt: ID del video de YouTube del tutorial (hoy todos usan el mismo Short: S7NrsueBHhA)
@@ -609,7 +607,7 @@ export default function AppAlumnoDemo() {
   }, []);
 
   return (
-    <section ref={rootRef} className="vkd" id="demo-app">
+    <section ref={rootRef} className="vkd relative overflow-hidden" id="demo-app">
       <style dangerouslySetInnerHTML={{ __html: DEMO_CSS }} />
 
       <div className="vkd-wrap">
