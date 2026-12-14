@@ -13,6 +13,7 @@ import ChatDialog from "@/components/chat";
 import AppBrandMark from "@/components/app-brand";
 import { CoachOnboardingProvider } from "@/components/coach-onboarding";
 import VikingVoiceAssistant from "@/components/viking-voice-assistant";
+import InstallHeaderButton from "@/components/install-prompt";
 
 const BOTTOM_NAV = [
   { href: "/dashboard", label: "Dashboard", icon: <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> },
@@ -151,9 +152,17 @@ useAppStore.getState().refreshBrandingEnabled();
       <div className="flex items-center gap-3 h-16 px-4 border-b border-white/[0.06]">
         <AppBrandMark size={64} showName={!collapsed} />
         {!collapsed && (
-          <ThemeToggle light={lightMode} onToggle={toggleTheme} className="ml-auto" />
+          <div className="ml-auto flex items-center gap-2">
+            <InstallHeaderButton />
+            <ThemeToggle light={lightMode} onToggle={toggleTheme} />
+          </div>
         )}
       </div>
+      {collapsed && (
+        <div className="px-2 py-2 border-b border-white/[0.06] flex justify-center">
+          <InstallHeaderButton compact />
+        </div>
+      )}
 
       <div className="flex-1 py-3 px-2 space-y-1 overflow-y-auto hide-scrollbar">
         {nav.map((item) => {
@@ -216,7 +225,8 @@ useAppStore.getState().refreshBrandingEnabled();
           </button>
           <AppBrandMark size={36} showName={false} />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <InstallHeaderButton className="px-2 sm:px-2.5" />
           <ThemeToggle light={lightMode} onToggle={toggleTheme} />
           <Link
             href="/dashboard/perfil"

@@ -562,12 +562,6 @@ export default function AppAlumnoDemo() {
 
       <div className="vkd-wrap">
         <div className="vkd-head">
-          <span className="vkd-pill">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5M5 19h14" />
-            </svg>
-            Instalar App
-          </span>
           <h2 className="vkd-title">
             Cómo lo recibiría <span>tu alumno</span>
           </h2>

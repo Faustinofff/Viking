@@ -8,6 +8,7 @@ import { ESCANER_TEST_EMAIL } from "@/lib/meal-log";
 import ChatDialog from "@/components/chat";
 import StudentBranding from "@/components/student-branding";
 import { ThemeToggle, useThemeMode } from "@/components/theme-toggle";
+import InstallHeaderButton from "@/components/install-prompt";
 
 const NAV = [
   { href: "/alumno", label: "Inicio", icon: <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9.5 12 3l9 6.5V20a2 2 0 0 1-2 2h-5v-6h-4v6H5a2 2 0 0 1-2-2z"/></svg> },
@@ -65,7 +66,8 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
         <div className="flex items-center gap-2.5">
           <StudentBranding />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <InstallHeaderButton className="px-2 sm:px-2.5" />
           <ThemeToggle light={lightMode} onToggle={toggleTheme} />
           <Link href="/alumno/agenda"
             className={`flex items-center gap-1 px-2 py-1.5 rounded-lg transition-all text-xs sm:text-sm ${
