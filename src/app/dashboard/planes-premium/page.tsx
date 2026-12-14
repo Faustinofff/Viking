@@ -159,6 +159,9 @@ export default function PlanesPremiumPage() {
               <p className="text-xs text-white/35 mt-1">
                 ${formatearPrecio(IA_ADDON_PRECIO)} / mes, sumado al precio de tu plan. Se cobra en el mismo pago.
               </p>
+              <p className="text-[11px] text-white/45 mt-2 leading-relaxed">
+                <span className="text-white/65">Importante:</span> este complemento es distinto del asistente de IA para consultas, que ya está incluido en todos los planes.
+              </p>
             </div>
             {!iaActivo && (
               <label className="flex items-center gap-2 shrink-0 cursor-pointer rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">

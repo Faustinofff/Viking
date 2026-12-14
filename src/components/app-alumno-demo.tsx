@@ -196,7 +196,7 @@ const DEMO_CSS = `
   font-size:8.5px;font-weight:800;font-family:inherit;cursor:pointer;margin-top:5px;
   box-shadow:0 8px 18px rgba(15,138,114,.3)}
 .vkd-mainbtn:active{transform:translateY(1px)}
-.vkd-rest{background:var(--card);border:1px solid var(--ac);border-radius:14px;padding:9px;text-align:center;margin-bottom:7px;
+.vkd-rest{background:var(--card);border:1px solid var(--ac);border-radius:14px;padding:9px;text-align:center;margin-top:7px;
   box-shadow:0 0 0 3px rgba(15,138,114,.1)}
 .vkd-rest small{display:block;font-size:6.5px;color:var(--mut);font-weight:800;letter-spacing:.08em;text-transform:uppercase}
 .vkd-rest .tmr{font-size:24px;font-weight:800;letter-spacing:-.03em;color:var(--ac);font-variant-numeric:tabular-nums;line-height:1.15}
@@ -293,15 +293,24 @@ const DEMO_CSS = `
 .vkd-modal .hd b{font-size:8px;font-weight:800;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vkd-modal .frame{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
 .vkd-modal iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.vkd-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.vkd-play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(to top,rgba(0,0,0,.55),rgba(0,0,0,.15));border:0;cursor:pointer;width:100%;height:100%;padding:0}
+.vkd-play span{width:40px;height:40px;border-radius:50%;background:rgba(8,12,10,.78);border:2px solid rgba(255,255,255,.9);display:grid;place-items:center;color:#fff;box-shadow:0 8px 20px rgba(0,0,0,.45)}
+.vkd-play svg{width:16px;height:16px;fill:currentColor;margin-left:2px}
+.vkd-play:active span{transform:scale(.96)}
+.vkd-ytlink{display:block;margin-top:6px;text-align:center;font-size:6.5px;font-weight:700;color:var(--mut);text-decoration:none;background:none;border:0;padding:0;width:100%;font-family:inherit;cursor:pointer}
+.vkd-ytlink:hover{color:var(--ac)}
 .vkd-close{width:100%;margin-top:6px;background:var(--bg);border:1px solid var(--line);border-radius:9px;
   padding:5.5px;font-size:7.5px;font-weight:800;font-family:inherit;color:var(--ink);cursor:pointer}
 
 /* ===== controles externos ===== */
-.vkd-badge{margin-top:14px;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;
-  background:rgba(20,25,23,.78);border:1px solid rgba(255,255,255,.14);color:#e9efec;
+.vkd-badge{margin-top:14px;display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;
+  background:rgba(20,25,23,.82);border:1px solid rgba(46,229,157,.24);color:#eef6f3;
   font-size:11px;font-weight:600;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
   box-shadow:0 12px 30px rgba(0,0,0,.5);animation:vkd-pulse 2.4s ease-in-out infinite;cursor:default}
-@keyframes vkd-pulse{0%,100%{box-shadow:0 12px 30px rgba(0,0,0,.5)}50%{box-shadow:0 12px 30px rgba(0,0,0,.5),0 0 0 7px rgba(46,229,157,.07)}}
+.vkd-hand{display:inline-flex;font-size:15px;line-height:1;animation:vkd-hand 1.3s ease-in-out infinite;transform-origin:50% 80%}
+@keyframes vkd-hand{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(-5px) rotate(6deg)}}
+@keyframes vkd-pulse{0%,100%{box-shadow:0 12px 30px rgba(0,0,0,.5),0 0 0 0 rgba(46,229,157,.0)}50%{box-shadow:0 12px 30px rgba(0,0,0,.5),0 0 0 8px rgba(46,229,157,.08)}}
 .vkd-exit{position:absolute;top:9px;right:9px;z-index:60;display:inline-flex;align-items:center;gap:4px;
   padding:6px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.2);
   background:rgba(10,14,13,.72);color:#fff;font-size:9.5px;font-weight:700;cursor:pointer;font-family:inherit;
@@ -447,6 +456,7 @@ export default function AppAlumnoDemo() {
   const [session, setSession] = useState<{ day: number; ex: number; set: number } | null>(null);
   const [rest, setRest] = useState<number | null>(null);
   const [tut, setTut] = useState<string | null>(null);
+  const [tutPlaying, setTutPlaying] = useState(false);
   const [notes, setNotes] = useState(false);
   const [week, setWeek] = useState(false);
   const [msgs, setMsgs] = useState([
@@ -486,6 +496,7 @@ export default function AppAlumnoDemo() {
     setNotes(false);
     setWeek(false);
     setTut(null);
+    setTutPlaying(false);
   };
 
   const endRest = () => {
@@ -596,17 +607,6 @@ export default function AppAlumnoDemo() {
                     </span>
                   </div>
                   <div className="vkd-body">
-                    {rest !== null && (
-                      <div className="vkd-rest">
-                        <small>Descanso</small>
-                        <div className="tmr">{fmt(rest)}</div>
-                        <span className="st">Serie {Math.min(session!.set, 3)} de 3 completada</span>
-                        <button type="button" className="vkd-skip" onClick={endRest}>
-                          Saltar descanso →
-                        </button>
-                      </div>
-                    )}
-
                     <div className="vkd-excard">
                       <div className="vkd-extop">
                         <span className="num">
@@ -688,6 +688,16 @@ export default function AppAlumnoDemo() {
                       <button type="button" className="vkd-mainbtn" onClick={finishSerie}>
                         Finalizar serie {session!.set + 1}
                       </button>
+                    )}
+                    {rest !== null && (
+                      <div className="vkd-rest">
+                        <small>Descanso</small>
+                        <div className="tmr">{fmt(rest)}</div>
+                        <span className="st">Serie {Math.min(session!.set, 3)} de 3 completada</span>
+                        <button type="button" className="vkd-skip" onClick={endRest}>
+                          Saltar descanso →
+                        </button>
+                      </div>
                     )}
                     {session!.set >= 3 && rest === null && (
                       <div className="vkd-done">Ejercicio completado ✓</div>
@@ -909,7 +919,7 @@ export default function AppAlumnoDemo() {
                                 <span className="n">{e.n}</span>
                                 <span className="d">{e.d}</span>
                                 {e.tut && (
-                                  <button type="button" className="vkd-tut" onClick={() => setTut(e.n)}>
+                                  <button type="button" className="vkd-tut" onClick={() => { setTut(e.n); setTutPlaying(false); }}>
                                     Tutorial
                                   </button>
                                 )}
@@ -950,7 +960,7 @@ export default function AppAlumnoDemo() {
                                   <span className="n">{e.n}</span>
                                   <span className="d">{e.d}</span>
                                   {e.tut && (
-                                    <button type="button" className="vkd-tut" onClick={() => setTut(e.n)}>
+                                    <button type="button" className="vkd-tut" onClick={() => { setTut(e.n); setTutPlaying(false); }}>
                                       Tutorial
                                     </button>
                                   )}
@@ -1232,21 +1242,51 @@ export default function AppAlumnoDemo() {
                       <button
                         type="button"
                         className="vkd-back"
-                        onClick={() => setTut(null)}
+                        onClick={() => { setTut(null); setTutPlaying(false); }}
                         aria-label="Cerrar tutorial"
                       >
                         ✕
                       </button>
                     </div>
                     <div className="frame">
-                      <iframe
-                        src="https://www.youtube.com/embed/S7NrsueBHhA"
-                        title={`Tutorial — ${tut}`}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        allowFullScreen
-                      />
+                      {tutPlaying ? (
+                        <iframe
+                          src="https://www.youtube.com/embed/TAH8RxOS0VI?autoplay=1&playsinline=1&rel=0&modestbranding=1&color=white"
+                          title={`Tutorial — ${tut}`}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <>
+                          <img
+                            src="https://i.ytimg.com/vi/TAH8RxOS0VI/hqdefault.jpg"
+                            alt=""
+                            className="vkd-thumb"
+                            loading="lazy"
+                          />
+                          <button
+                            type="button"
+                            className="vkd-play"
+                            onClick={() => setTutPlaying(true)}
+                            aria-label="Reproducir tutorial"
+                          >
+                            <span>
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M8 5.5v13l11-6.5L8 5.5z" />
+                              </svg>
+                            </span>
+                          </button>
+                        </>
+                      )}
                     </div>
-                    <button type="button" className="vkd-close" onClick={() => setTut(null)}>
+                    <button
+                      type="button"
+                      className="vkd-ytlink"
+                      onClick={() => window.open("https://youtu.be/TAH8RxOS0VI?si=xp4Ey9FVS4RANwMp", "_blank", "noopener,noreferrer")}
+                    >
+                      Abrir en YouTube ↗
+                    </button>
+                    <button type="button" className="vkd-close" onClick={() => { setTut(null); setTutPlaying(false); }}>
                       Cerrar
                     </button>
                   </div>
@@ -1272,6 +1312,7 @@ export default function AppAlumnoDemo() {
                 onClick={() => {
                   setInteracting(false);
                   setTut(null);
+                  setTutPlaying(false);
                 }}
               >
                 Salir ✕
@@ -1279,7 +1320,12 @@ export default function AppAlumnoDemo() {
             )}
           </div>
 
-          {!interacting && <div className="vkd-badge">👆 Tocá para probar la app</div>}
+          {!interacting && (
+            <div className="vkd-badge" aria-hidden="true">
+              <span className="vkd-hand">👆</span>
+              <span>Usá este celular para navegar la app</span>
+            </div>
+          )}
         </div>
       </div>
     </section>

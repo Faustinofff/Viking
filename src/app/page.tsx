@@ -476,7 +476,7 @@ export default function LandingPage() {
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Todas las funciones disponibles</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Rutinas</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Planes alimenticios</span>
-                  <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Viking IA opcional</span>
+                  <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Asistente IA para consultas</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Seguimiento del progreso</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Redes de entrenamiento</span>
                   <span className="text-xs text-white/60 flex items-center gap-1.5"><span className="text-accent shrink-0">✓</span>Gestión de alumnos</span>
@@ -500,7 +500,7 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Viking IA opcional"], cta: "Elegir Viking" },
+              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Asistente IA para consultas"], cta: "Elegir Viking" },
               { name: "Viking Marca", price: 24999, desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.", period: "/mes", badge: "Más popular", popular: true, features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"], cta: "Elegir Viking Marca" },
               { name: "Viking Marca + Página web", price: 34999, desc: "Todo lo de Viking Marca, más tu página web profesional.", period: "/mes", badge: null, popular: false, features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"], cta: "Elegir Viking Marca + Página web" },
             ].map((plan, i) => (
@@ -553,12 +553,15 @@ export default function LandingPage() {
             ))}
           </div>
 
-          <FadeIn delay={120} className="mt-6 text-center">
-            <p className="text-xs text-white/40 max-w-2xl mx-auto leading-relaxed">
-              <span className="text-accent font-semibold">Viking IA</span> es un adicional opcional de $
-              {formatearPrecio(IA_ADDON_PRECIO)}/mes: {IA_GENERACIONES_POR_PERIODO} generaciones de rutinas por período,
-              sumadas al precio de tu plan y cobradas en el mismo pago.
-            </p>
+          <FadeIn delay={120} className="mt-6">
+            <div className="max-w-3xl mx-auto rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4 sm:px-6">
+              <p className="text-xs sm:text-sm text-white/65 leading-relaxed">
+                <span className="text-white font-semibold">Asistente IA para consultas:</span> incluido en todos los planes. Tus alumnos pueden hacerle preguntas sobre entrenamiento y nutrición sin costo adicional.
+              </p>
+              <p className="text-xs sm:text-sm text-white/65 leading-relaxed mt-2">
+                <span className="text-accent font-semibold">Generación de rutinas con IA:</span> complemento opcional por <span className="text-white font-semibold">+${formatearPrecio(IA_ADDON_PRECIO)} ARS/mes</span> en cualquier plan. Por ejemplo, Viking ${formatearPrecio(16999)}/mes pasa a ${formatearPrecio(16999 + IA_ADDON_PRECIO)}/mes con este complemento. Incluye {IA_GENERACIONES_POR_PERIODO} generaciones por período y se cobra junto con tu plan.
+              </p>
+            </div>
           </FadeIn>
 
           <FadeIn delay={200} className="mt-16 text-center">
