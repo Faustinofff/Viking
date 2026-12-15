@@ -128,6 +128,52 @@ const benefits = [
   { title: "App completa para entrenar", desc: "Rutinas guiadas, videos, temporizador y nutrición. Todo con tu identidad, dentro de tu app." },
 ];
 
+const HERO_WORDS = ["Entrenadores", "Gimnasios", "Coaches online", "Clubes"];
+
+function RotatingWord() {
+  const [index, setIndex] = useState(0);
+  const [prev, setPrev] = useState<number | null>(null);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setIndex((i) => {
+        setPrev(i);
+        return (i + 1) % HERO_WORDS.length;
+      });
+    }, 2600);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (prev === null) return;
+    const t = setTimeout(() => setPrev(null), 500);
+    return () => clearTimeout(t);
+  }, [prev]);
+
+  return (
+    <span className="relative inline-block overflow-hidden h-[1.25em] leading-[1.25em] whitespace-nowrap align-bottom" aria-live="polite">
+      <span className="invisible">Coaches online</span>
+      {prev !== null && (
+        <span
+          key={`prev-${prev}-${index}`}
+          className="absolute left-0 right-0 top-0 text-[#12A082]"
+          style={{ animation: "heroWordOut 0.5s cubic-bezier(0.4,0,0.2,1) forwards" }}
+          aria-hidden="true"
+        >
+          {HERO_WORDS[prev]}
+        </span>
+      )}
+      <span
+        key={`curr-${index}`}
+        className="absolute left-0 right-0 top-0 text-[#12A082]"
+        style={{ animation: prev === null ? "none" : "heroWordIn 0.5s cubic-bezier(0.4,0,0.2,1) forwards" }}
+      >
+        {HERO_WORDS[index]}
+      </span>
+    </span>
+  );
+}
+
 export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; kind: "image" | "video" } | null>(null);
@@ -257,7 +303,8 @@ export default function LandingPage() {
             alt=""
             className="sm:hidden w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-bg-primary/60 via-bg-primary/20 to-bg-primary/60" />
+          <div className="absolute inset-0 bg-gradient-to-b from-bg-primary/70 via-bg-primary/35 to-bg-primary/70" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.35)_0%,rgba(0,0,0,0.0)_68%)]" />
         </div>
         <nav className="relative z-10 flex items-center justify-between px-4 md:px-8 py-3 md:py-5 max-w-6xl mx-auto w-full">
           <Link href="/" className="flex items-center gap-2.5">
@@ -280,14 +327,24 @@ export default function LandingPage() {
         )}
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center max-w-2xl mx-auto">
           <FadeIn delay={100}>
-            <h1 className="text-4xl sm:text-5xl md:text-7xl font-extrabold text-white leading-[1.05] tracking-tight">
-              Tu negocio de
-              <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent via-accent/80 to-accent/60">
-                entrenamiento
+            <style>{`
+              @keyframes heroWordIn {
+                from { opacity: 0; transform: translateY(58%); filter: blur(6px); }
+                to { opacity: 1; transform: translateY(0); filter: blur(0); }
+              }
+              @keyframes heroWordOut {
+                from { opacity: 1; transform: translateY(0); filter: blur(0); }
+                to { opacity: 0; transform: translateY(-58%); filter: blur(6px); }
+              }
+              @media (prefers-reduced-motion: reduce) {
+                .hero-rotating-word span { animation: none !important; transition: none !important; }
+              }
+            `}</style>
+            <h1 className="text-4xl sm:text-5xl md:text-7xl font-extrabold text-white leading-[1.08] tracking-tight">
+              <span className="block">Plataforma inteligente para</span>
+              <span className="hero-rotating-word block">
+                <RotatingWord />
               </span>
-              <br />
-              en un solo lugar
             </h1>
           </FadeIn>
           <FadeIn delay={200}>
