@@ -13,6 +13,13 @@ import {
   precioMuestraMensual,
 } from "@/lib/experimental";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
+import {
+  SelectorModalidadRutinas,
+  guardarModalidad,
+  leerModalidadGuardada,
+  modalidadDesdeBooleano,
+  type ModalidadRutinas,
+} from "@/components/selector-modalidad-rutinas";
 
 interface Suscripcion {
   id: string;
@@ -117,7 +124,14 @@ export default function SuscripcionPage() {
       setPlanElegido(planParam);
       setPlanFijado(planParam);
     }
-    if (params.get("ia") === "1") setIncluyeIA(true);
+    const iaParam = params.get("ia");
+    if (iaParam === "1" || iaParam === "0") {
+      const modalidad: ModalidadRutinas = iaParam === "1" ? "ia" : "manual";
+      guardarModalidad(modalidad);
+      setIncluyeIA(modalidad === "ia");
+    } else {
+      setIncluyeIA(leerModalidadGuardada() === "ia");
+    }
     void cargar(params.get("estado") === "ok");
   }, [cargar]);
 
@@ -403,35 +417,18 @@ export default function SuscripcionPage() {
           )}
 
           {puedeElegirPlan && (
-            <label
-              className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors ${
-                incluyeIA ? "border-accent bg-accent/10" : "border-white/10 bg-white/[0.03] hover:border-white/25"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={incluyeIA}
-                onChange={(e) => setIncluyeIA(e.target.checked)}
-                className="mt-0.5 accent-accent"
+            <div className="space-y-2">
+              <p className="text-xs text-white/40">Modalidad de rutinas</p>
+              <SelectorModalidadRutinas
+                modalidad={modalidadDesdeBooleano(incluyeIA)}
+                onChange={(m) => setIncluyeIA(m === "ia")}
               />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-bold">Adicional Viking IA</p>
-                  <p className="text-sm font-extrabold text-accent shrink-0">
-                    +${formatearPrecio(IA_ADDON_PRECIO)}
-                    <span className="text-[10px] font-medium text-white/40">/mes</span>
-                  </p>
-                </div>
-                <p className="text-[11px] text-white/50 mt-0.5">
-                  {IA_GENERACIONES_POR_PERIODO} generaciones de rutinas por período. Se cobra junto con tu plan, en el mismo pago.
+              {iaIncluida && !incluyeIA && (
+                <p className="text-[11px] text-amber-300/80">
+                  Tu plan actual incluye Viking IA: si elegís «Rutinas manuales», se quita en el próximo período.
                 </p>
-                {iaIncluida && !incluyeIA && (
-                  <p className="text-[11px] text-amber-300/80 mt-1">
-                    Tu plan actual incluye Viking IA: si lo destildás, se quita en el próximo período.
-                  </p>
-                )}
-              </div>
-            </label>
+              )}
+            </div>
           )}
 
           {activa && (

@@ -12,6 +12,11 @@ import {
 } from "@/lib/experimental";
 import { supabase } from "@/lib/supabase";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
+import {
+  SelectorModalidadRutinas,
+  leerModalidadGuardada,
+  modalidadDesdeBooleano,
+} from "@/components/selector-modalidad-rutinas";
 
 interface EstadoIA {
   acceso: boolean;
@@ -37,6 +42,11 @@ export default function PlanesPremiumPage() {
   useEffect(() => {
     cargarSuscripcion();
   }, [cargarSuscripcion]);
+
+  // Misma preferencia que usa la landing: manual por defecto, IA si se eligió antes.
+  useEffect(() => {
+    setSumarIA(leerModalidadGuardada() === "ia");
+  }, []);
 
   useEffect(() => {
     if (!esCoach) return;
@@ -163,17 +173,6 @@ export default function PlanesPremiumPage() {
                 <span className="text-white/65">Importante:</span> este complemento es distinto del asistente de IA para consultas, que ya está incluido en todos los planes.
               </p>
             </div>
-            {!iaActivo && (
-              <label className="flex items-center gap-2 shrink-0 cursor-pointer rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
-                <input
-                  type="checkbox"
-                  checked={sumarIA}
-                  onChange={(e) => setSumarIA(e.target.checked)}
-                  className="accent-accent"
-                />
-                <span className="text-xs text-white/70">Sumar a mi plan</span>
-              </label>
-            )}
           </div>
 
           {iaActivo ? (
@@ -204,7 +203,7 @@ export default function PlanesPremiumPage() {
               <span className="text-[11px] text-white/35">
                 {sumarIA
                   ? `Se suma al plan que elijas: +$${formatearPrecio(IA_ADDON_PRECIO)} / mes.`
-                  : "Activá el adicional y elegí el plan debajo."}
+                  : "Elegí «Rutinas con IA» arriba para sumarlo al plan que elijas."}
               </span>
               {sumarIA && (
                 <Link href="/experimental/subscription?ia=1" className="text-[11px] text-accent hover:underline ml-auto">
@@ -215,6 +214,16 @@ export default function PlanesPremiumPage() {
           )}
         </div>
       )}
+
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wider text-white/40 mb-3">
+          Elegí la modalidad de rutinas
+        </p>
+        <SelectorModalidadRutinas
+          modalidad={modalidadDesdeBooleano(sumarIA)}
+          onChange={(m) => setSumarIA(m === "ia")}
+        />
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {PLANES_TIER.map((plan) => {
@@ -242,7 +251,7 @@ export default function PlanesPremiumPage() {
                   <p className="text-[11px] text-accent">${formatearPrecio(sub.precioMuestra)} plan + ${formatearPrecio(IA_ADDON_PRECIO)} Viking IA</p>
                 )}
                 <div className="mt-0.5 text-xs text-white/30">
-                  <PrecioReferencia precio={sub.precioMuestra} />
+                  <PrecioReferencia precio={precioMostrado} />
                 </div>
                 <p className="text-xs text-white/30 mt-1">Se cobra solo todos los meses. Podés cancelar cuando quieras.</p>
                 <div className="mt-4 border-t border-white/[0.06] pt-3">

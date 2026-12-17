@@ -134,7 +134,7 @@ export default function OnboardingPage() {
                 value={peso} onChange={(e) => setPeso(e.target.value)} required autoFocus />
             </div>
             <div>
-              <label className="label block mb-1.5">Teléfono (opcional)</label>
+              <label className="label block mb-1.5">Teléfono</label>
               <input type="tel" className="input" placeholder="Ej: +54 11 5555-1234"
                 value={telefono} onChange={(e) => setTelefono(e.target.value)} />
               <p className="text-[11px] text-white/30 mt-1">Así tu coach puede contactarte por WhatsApp</p>

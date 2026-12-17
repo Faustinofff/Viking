@@ -4,7 +4,14 @@ import Link from "next/link";
 import BeforeAfterSlider from "@/components/before-after-slider";
 import AppAlumnoDemo from "@/components/app-alumno-demo";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
-import { formatearPrecio, IA_ADDON_PRECIO, IA_GENERACIONES_POR_PERIODO } from "@/lib/experimental";
+import { SelectorModalidadRutinas, leerModalidadGuardada, type ModalidadRutinas } from "@/components/selector-modalidad-rutinas";
+import {
+  PLANES_SUSCRIPCION,
+  formatearPrecio,
+  IA_ADDON_PRECIO,
+  IA_GENERACIONES_POR_PERIODO,
+  precioMuestraMensual,
+} from "@/lib/experimental";
 
 function FadeIn({ children, delay = 0, className = "" }: { children: ReactNode; delay?: number; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -174,11 +181,45 @@ function RotatingWord() {
   );
 }
 
+/** Textos propios de la landing por plan. Los precios NO viven acá: salen de PLANES_SUSCRIPCION. */
+const DETALLES_PLANES_LANDING: Record<
+  string,
+  { desc: string; badge: string | null; popular: boolean; features: string[]; cta: string }
+> = {
+  viking: {
+    desc: "El plan completo para entrenar a tus alumnos sin límites.",
+    badge: null,
+    popular: false,
+    features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Asistente IA para consultas"],
+    cta: "Elegir Viking",
+  },
+  viking_marca: {
+    desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.",
+    badge: "Más popular",
+    popular: true,
+    features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"],
+    cta: "Elegir Viking Marca",
+  },
+  viking_marca_web: {
+    desc: "Todo lo de Viking Marca, más tu página web profesional.",
+    badge: null,
+    popular: false,
+    features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"],
+    cta: "Elegir Viking Marca + Página web",
+  },
+};
+
 export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; kind: "image" | "video" } | null>(null);
+  const [modalidad, setModalidad] = useState<ModalidadRutinas>("manual");
   const pricingRef = useRef<HTMLElement>(null);
   const assistantVideoRef = useRef<HTMLVideoElement>(null);
+
+  // La modalidad elegida en la landing sobrevive al login (se lee en Premium y en el checkout).
+  useEffect(() => {
+    setModalidad(leerModalidadGuardada());
+  }, []);
 
   useEffect(() => {
     const video = assistantVideoRef.current;
@@ -555,59 +596,79 @@ export default function LandingPage() {
             </div>
           </FadeIn>
 
+          <FadeIn delay={40} className="mb-10">
+            <p className="text-center text-xs font-semibold uppercase tracking-wider text-white/40 mb-3">
+              Elegí la modalidad de rutinas
+            </p>
+            <SelectorModalidadRutinas modalidad={modalidad} onChange={setModalidad} className="mx-auto" />
+          </FadeIn>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {[
-              { name: "Viking", price: 16999, desc: "El plan completo para entrenar a tus alumnos sin límites.", period: "/mes", badge: null, popular: false, features: ["Gestión de alumnos", "Rutinas y ejercicios", "Videos e indicaciones", "Series, repeticiones y descansos", "Nutrición", "Seguimiento del progreso", "Asistente IA para consultas"], cta: "Elegir Viking" },
-              { name: "Viking Marca", price: 24999, desc: "Todo lo de Viking, con tu identidad en la app de tus alumnos.", period: "/mes", badge: "Más popular", popular: true, features: ["Todo lo incluido en Viking", "Logo personalizado", "Nombre e identidad personalizada", "Experiencia del alumno con tu marca", "Ícono personalizado de la app en el celular del alumno"], cta: "Elegir Viking Marca" },
-              { name: "Viking Marca + Página web", price: 34999, desc: "Todo lo de Viking Marca, más tu página web profesional.", period: "/mes", badge: null, popular: false, features: ["Todo lo incluido en Viking Marca", "Página web profesional personalizada", "Espacio para presentar tus servicios", "Presencia online profesional"], cta: "Elegir Viking Marca + Página web" },
-            ].map((plan, i) => (
-              <FadeIn key={plan.name} delay={i * 80}>
-                <div className={`relative flex flex-col rounded-2xl border p-5 transition-all duration-300 hover:scale-[1.02] ${
-                  plan.popular
-                    ? "border-accent bg-accent/[0.04]"
-                    : "border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05]"
-                }`}>
-                  {plan.badge && (
-                    <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-accent text-bg-primary">
-                      {plan.badge}
+            {PLANES_SUSCRIPCION.map((plan, i) => {
+              const detalle = DETALLES_PLANES_LANDING[plan.id];
+              if (!detalle) return null;
+              const precio = precioMuestraMensual(plan, modalidad === "ia");
+              const conIA = modalidad === "ia";
+              return (
+                <FadeIn key={plan.id} delay={i * 80}>
+                  <div className={`relative flex flex-col rounded-2xl border p-5 transition-all duration-300 hover:scale-[1.02] ${
+                    detalle.popular
+                      ? "border-accent bg-accent/[0.04]"
+                      : "border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05]"
+                  }`}>
+                    {detalle.badge && (
+                      <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-accent text-bg-primary">
+                        {detalle.badge}
+                      </div>
+                    )}
+                    <div className="mb-4">
+                      <h3 className="text-base font-bold text-white">{plan.nombre}</h3>
+                      <p className="text-xs text-white/40 mt-1 leading-relaxed">{detalle.desc}</p>
                     </div>
-                  )}
-                  <div className="mb-4">
-                    <h3 className="text-base font-bold text-white">{plan.name}</h3>
-                    <p className="text-xs text-white/40 mt-1 leading-relaxed">{plan.desc}</p>
-                  </div>
-                  <div className="mb-5">
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-sm text-white/40">$</span>
-                      <span className="text-2xl font-extrabold text-white">{formatearPrecio(plan.price)}</span>
-                      <span className="text-xs text-white/40">{plan.period}</span>
-                      <EtiquetaPromo className="ml-1" />
+                    <div className="mb-5">
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-sm text-white/40">$</span>
+                        <span className="text-2xl font-extrabold text-white">{formatearPrecio(precio)}</span>
+                        <span className="text-xs text-white/40">/mes</span>
+                        <EtiquetaPromo className="ml-1" />
+                      </div>
+                      <div className="mt-0.5">
+                        <PrecioReferencia precio={precio} className="text-xs text-white/30" />
+                      </div>
+                      <p className={`mt-1 h-4 overflow-hidden text-[10px] leading-4 ${conIA ? "text-accent" : "text-white/30"}`}>
+                        {conIA
+                          ? `${formatearPrecio(plan.precioMuestra)} + ${formatearPrecio(IA_ADDON_PRECIO)} de Viking IA`
+                          : "Sin generador de rutinas con IA"}
+                      </p>
                     </div>
-                    <div className="mt-0.5">
-                      <PrecioReferencia precio={plan.price} className="text-xs text-white/30" />
-                    </div>
-                  </div>
-                  <ul className="space-y-2 mb-6 flex-1">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex items-start gap-2 text-xs text-white/60">
-                        <span className="text-accent mt-0.5 shrink-0">✓</span>
-                        <span>{f}</span>
+                    <ul className="space-y-2 mb-6 flex-1">
+                      {detalle.features.map((f) => (
+                        <li key={f} className="flex items-start gap-2 text-xs text-white/60">
+                          <span className="text-accent mt-0.5 shrink-0">✓</span>
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                      <li className={`flex items-start gap-2 text-xs ${conIA ? "text-accent" : "text-white/30"}`}>
+                        <span className="mt-0.5 shrink-0">{conIA ? "✓" : "—"}</span>
+                        <span>
+                          {conIA ? "Generador de rutinas con IA" : "Rutinas creadas manualmente"}
+                        </span>
                       </li>
-                    ))}
-                  </ul>
-                  <Link
-                    href="/login"
-                    className={`w-full text-center text-sm font-semibold py-2.5 rounded-xl transition-all ${
-                      plan.popular
-                        ? "bg-accent text-bg-primary hover:bg-accent/90"
-                        : "bg-white/[0.08] text-white hover:bg-white/[0.12] border border-white/[0.1]"
-                    }`}
-                  >
-                    {plan.cta}
-                  </Link>
-                </div>
-              </FadeIn>
-            ))}
+                    </ul>
+                    <Link
+                      href="/login"
+                      className={`w-full text-center text-sm font-semibold py-2.5 rounded-xl transition-all ${
+                        detalle.popular
+                          ? "bg-accent text-bg-primary hover:bg-accent/90"
+                          : "bg-white/[0.08] text-white hover:bg-white/[0.12] border border-white/[0.1]"
+                      }`}
+                    >
+                      {detalle.cta}
+                    </Link>
+                  </div>
+                </FadeIn>
+              );
+            })}
           </div>
 
           <FadeIn delay={120} className="mt-6">
@@ -616,7 +677,7 @@ export default function LandingPage() {
                 <span className="text-white font-semibold">Asistente IA para consultas:</span> incluido en todos los planes. Tus alumnos pueden hacerle preguntas sobre entrenamiento y nutrición sin costo adicional.
               </p>
               <p className="text-xs sm:text-sm text-white/65 leading-relaxed mt-2">
-                <span className="text-accent font-semibold">Generación de rutinas con IA:</span> complemento opcional por <span className="text-white font-semibold">+${formatearPrecio(IA_ADDON_PRECIO)} ARS/mes</span> en cualquier plan. Por ejemplo, Viking ${formatearPrecio(16999)}/mes pasa a ${formatearPrecio(16999 + IA_ADDON_PRECIO)}/mes con este complemento. Incluye {IA_GENERACIONES_POR_PERIODO} generaciones por período y se cobra junto con tu plan.
+                <span className="text-accent font-semibold">Generación de rutinas con IA:</span> complemento opcional por <span className="text-white font-semibold">+${formatearPrecio(IA_ADDON_PRECIO)} ARS/mes</span> en cualquier plan. Por ejemplo, Viking ${formatearPrecio(PLANES_SUSCRIPCION[0].precioMuestra)}/mes pasa a ${formatearPrecio(precioMuestraMensual(PLANES_SUSCRIPCION[0], true))}/mes con este complemento. Incluye {IA_GENERACIONES_POR_PERIODO} generaciones por período y se cobra junto con tu plan.
               </p>
             </div>
           </FadeIn>
