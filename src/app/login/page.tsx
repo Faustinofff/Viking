@@ -1,5 +1,7 @@
 "use client";
+import "../globals.css";
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppStore } from "@/lib/store";
 import { signInWithGoogle } from "@/lib/auth";
@@ -94,7 +96,14 @@ export default function LoginPage() {
         </div>
 
         <p className="text-zinc-500 text-xs text-center mt-8">
-          Al continuar, aceptás los <span className="text-zinc-400">Términos</span> y la <span className="text-zinc-400">Privacidad</span>
+          Al continuar, aceptás los{" "}
+          <Link href="/politica-de-privacidad" className="text-zinc-400 hover:text-accent transition-colors underline underline-offset-2">
+            Términos
+          </Link>{" "}
+          y la{" "}
+          <Link href="/politica-de-privacidad" className="text-zinc-400 hover:text-accent transition-colors underline underline-offset-2">
+            Política de Privacidad
+          </Link>
         </p>
       </div>
     </div>

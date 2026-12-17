@@ -204,6 +204,11 @@ export default async function LandingPageWeb({ params }: { params: { slug: strin
         <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-white/25">
           Hecho con <span className="text-white/50 font-semibold tracking-wide">VIKING</span>
         </p>
+        <p className="mt-3 text-[11px]">
+          <a href="/politica-de-privacidad" className="text-white/25 hover:text-accent transition-colors">
+            Política de Privacidad
+          </a>
+        </p>
       </footer>
     </main>
   );
