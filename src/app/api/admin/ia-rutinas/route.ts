@@ -94,12 +94,18 @@ export async function GET(req: NextRequest) {
   if (!admin) return error("Acceso denegado", 403);
 
   try {
+    const { searchParams } = new URL(req.url);
+    const coachId = String(searchParams.get("coachId") ?? "").trim();
+
     const client = getAdminClient();
-    const { data: coaches, error: coachesError } = await client
+    let query = client
       .from("profiles")
       .select("id, email, display_name, created_at")
       .eq("role", "coach")
       .order("created_at", { ascending: false });
+    if (coachId) query = query.eq("id", coachId);
+
+    const { data: coaches, error: coachesError } = await query;
     if (coachesError) throw coachesError;
 
     const ids = (coaches ?? []).map((c: any) => c.id);
@@ -117,8 +123,9 @@ export async function GET(req: NextRequest) {
       creditos = resCreditos.data ?? [];
     }
 
+    const filas = construirFilas(coaches ?? [], accesos, creditos);
     return NextResponse.json(
-      { coaches: construirFilas(coaches ?? [], accesos, creditos) },
+      { coaches: filas, coach: coachId ? (filas[0] ?? null) : undefined },
       { headers: noStoreHeaders() }
     );
   } catch (e: any) {

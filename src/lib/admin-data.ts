@@ -264,6 +264,7 @@ export function computeSnapshot(raw: RawSnapshot): Computed {
       id: p.id,
       email: p.email,
       name: p.display_name ?? p.email ?? p.id,
+      phone: (typeof blob.phone === "string" && blob.phone.trim()) || null,
       role: "coach" as const,
       createdAt: p.created_at,
       premium,

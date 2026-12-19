@@ -56,6 +56,7 @@ export interface AdminCoach {
   id: string;
   email: string;
   name: string;
+  phone: string | null;
   role: "coach";
   createdAt: string;
   premium: PremiumInfo | null;
