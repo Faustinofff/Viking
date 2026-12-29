@@ -61,7 +61,7 @@ import { EMAIL_MATIAS, LIBRERIA_MATIAS } from "./matias-library";
 import { trackActivity } from "./telemetry";
 import { getCoachBranding, saveStudentCoachId, clearStudentCoachId, getBrandingEnabled, cacheBrandingEnabled, loadCachedBrandingEnabled, type CoachBranding } from "./branding";
 import { getPaginaWebEnabled, cachePaginaWebEnabled, loadCachedPaginaWebEnabled } from "./pagina-web";
-import { getGymEnabled, cacheGymEnabled, loadCachedGymEnabled } from "./gym-access";
+import { getGymEnabled, cacheGymEnabled } from "./gym-access";
 
 // ─── Types ─────────────────────────────────────────────────
 
@@ -735,7 +735,7 @@ export const useAppStore = create<AppState>((set, get) => {
   // Auth
   usuarioActual: null,
   _cerrandoSesion: false,
-  setUsuario: (u) => set({ usuarioActual: { ...u, telefono: u.telefono || loadTelefono() || undefined, brandingEnabled: u.rol === "coach" ? (u.brandingEnabled ?? loadCachedBrandingEnabled(u.id) ?? undefined) : undefined, paginaWebEnabled: u.rol === "coach" ? (u.paginaWebEnabled ?? loadCachedPaginaWebEnabled(u.id) ?? undefined) : undefined, gymEnabled: u.rol === "coach" ? (u.gymEnabled ?? loadCachedGymEnabled(u.id) ?? undefined) : undefined } }),
+  setUsuario: (u) => set({ usuarioActual: { ...u, telefono: u.telefono || loadTelefono() || undefined, brandingEnabled: u.rol === "coach" ? (u.brandingEnabled ?? loadCachedBrandingEnabled(u.id) ?? undefined) : undefined, paginaWebEnabled: u.rol === "coach" ? (u.paginaWebEnabled ?? loadCachedPaginaWebEnabled(u.id) ?? undefined) : undefined, gymEnabled: u.rol === "coach" ? (u.gymEnabled ?? undefined) : undefined } }),
   refreshBrandingEnabled: async () => {
     const u = get().usuarioActual;
     if (!u || u.rol !== "coach") return;
@@ -783,7 +783,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const { data: { user } } = await supabase.auth.getUser();
     const id = user?.id ?? `anon_${Date.now()}`;
     const telefono = loadTelefono() || undefined;
-    set({ usuarioActual: { id, nombre, email, rol, telefono, brandingEnabled: rol === "coach" ? (loadCachedBrandingEnabled(id) ?? undefined) : undefined, paginaWebEnabled: rol === "coach" ? (loadCachedPaginaWebEnabled(id) ?? undefined) : undefined, gymEnabled: rol === "coach" ? (loadCachedGymEnabled(id) ?? undefined) : undefined, gymDniUnknown: rol === "alumno" ? true : undefined } });
+    set({ usuarioActual: { id, nombre, email, rol, telefono, brandingEnabled: rol === "coach" ? (loadCachedBrandingEnabled(id) ?? undefined) : undefined, paginaWebEnabled: rol === "coach" ? (loadCachedPaginaWebEnabled(id) ?? undefined) : undefined, gymEnabled: rol === "coach" ? undefined : undefined, gymDniUnknown: rol === "alumno" ? true : undefined } });
     if (rol === "coach") { get().refreshBrandingEnabled(); get().refreshPaginaWebEnabled(); get().refreshGymEnabled(); }
     if (rol === "alumno") { get().refreshStudentGymDni(); }
   },

@@ -60,7 +60,14 @@ export default function GymPage() {
   }, [usuario?.id, usuario?.rol, refreshGymEnabled]);
 
   useEffect(() => {
-    if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled !== true) {
+    // Mientras la capacidad gym no esté resuelta (undefined) se mantiene en
+    // "cargando"; recién cuando el backend/refresh confirma true se consulta el
+    // módulo, y sólo un false firme muestra "Acceso denegado".
+    if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled === undefined) {
+      setLoading(true);
+      return;
+    }
+    if (usuario.gymEnabled !== true) {
       setLoading(false);
       return;
     }
@@ -76,7 +83,15 @@ export default function GymPage() {
     return () => { activo = false; };
   }, [usuario?.id, usuario?.rol, usuario?.gymEnabled, reloadAll]);
 
-  if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled !== true || denied) {
+  if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled === undefined) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (usuario.gymEnabled !== true || denied) {
     return (
       <div className="p-6 max-w-lg mx-auto">
         <div className="card p-8 text-center space-y-4">

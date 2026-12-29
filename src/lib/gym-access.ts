@@ -23,7 +23,12 @@ function cacheKey(userId: string) {
 
 export function cacheGymEnabled(userId: string, enabled: boolean) {
   if (typeof window === "undefined") return;
-  try { localStorage.setItem(cacheKey(userId), enabled ? "1" : "0"); } catch {}
+  try {
+    // No se persiste el valor `false`: un coach habilitado por el admin luego
+    // no debe quedar bloqueado por una caché obsoleta. Sólo se cachea `true`.
+    if (enabled) localStorage.setItem(cacheKey(userId), "1");
+    else localStorage.removeItem(cacheKey(userId));
+  } catch {}
 }
 
 export function loadCachedGymEnabled(userId: string): boolean | null {
