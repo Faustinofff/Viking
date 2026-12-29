@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppStore } from "@/lib/store";
+import { useGymUiStore, type GymTab } from "@/lib/gym-ui-store";
+import { getCoachBranding } from "@/lib/branding";
 import { gymFetch } from "@/components/gym/gym-api";
 import GymEntryControl from "@/components/gym/gym-entry-control";
 import GymMembers, { type MemberRow } from "@/components/gym/gym-members";
@@ -9,9 +11,7 @@ import GymPayments, { type PaymentRow } from "@/components/gym/gym-payments";
 import GymDue, { type DueData } from "@/components/gym/gym-due";
 import GymEntriesHistory, { type EntriesData } from "@/components/gym/gym-entries-history";
 
-type Tab = "ingreso" | "socios" | "pagos" | "vencimientos" | "historial";
-
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: GymTab; label: string }[] = [
   { id: "ingreso", label: "Control de ingreso" },
   { id: "socios", label: "Socios" },
   { id: "pagos", label: "Pagos" },
@@ -55,13 +55,23 @@ async function exitFullscreen(): Promise<void> {
 export default function GymPage() {
   const usuario = useAppStore((s) => s.usuarioActual);
   const refreshGymEnabled = useAppStore((s) => s.refreshGymEnabled);
-  const [tab, setTab] = useState<Tab>("ingreso");
-  const [gym, setGym] = useState<GymInfo | null>(null);
-  const [members, setMembers] = useState<MemberRow[]>([]);
-  const [payments, setPayments] = useState<PaymentRow[]>([]);
-  const [due, setDue] = useState<DueData | null>(null);
-  const [entries, setEntries] = useState<EntriesData>({ entries: [], stats: { total_attempts: 0, allowed_count: 0, denied_count: 0, unique_members: 0 } });
-  const [loading, setLoading] = useState(true);
+
+  // Estado persistente entre navegaciones (no se pierde al desmontar la página).
+  const tab = useGymUiStore((s) => s.tab);
+  const setTab = useGymUiStore((s) => s.setTab);
+  const uiMembers = useGymUiStore((s) => s.members);
+  const uiPayments = useGymUiStore((s) => s.payments);
+  const uiDue = useGymUiStore((s) => s.due);
+  const uiEntries = useGymUiStore((s) => s.entries);
+  const uiLoaded = useGymUiStore((s) => s.loaded);
+  const uiGymId = useGymUiStore((s) => s.gymId);
+  const uiBrandName = useGymUiStore((s) => s.brandName);
+  const uiBrandLogoUrl = useGymUiStore((s) => s.brandLogoUrl);
+  const uiGymName = useGymUiStore((s) => s.gymName);
+  const uiGymTimezone = useGymUiStore((s) => s.gymTimezone);
+  const setGymData = useGymUiStore((s) => s.setGymData);
+
+  const [loading, setLoading] = useState(!uiLoaded);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reception, setReception] = useState(false);
@@ -70,8 +80,8 @@ export default function GymPage() {
   const reloadEntries = useCallback(async (params?: URLSearchParams) => {
     const qs = params?.toString() ? `?${params.toString()}` : "";
     const data = await gymFetch<EntriesData>(`/api/gym/entries${qs}`);
-    setEntries(data);
-  }, []);
+    setGymData({ entries: data });
+  }, [setGymData]);
 
   const reloadAll = useCallback(async () => {
     const [ctx, mem, pay, dueData, ent] = await Promise.all([
@@ -81,28 +91,49 @@ export default function GymPage() {
       gymFetch<DueData>("/api/gym/due"),
       gymFetch<EntriesData>("/api/gym/entries"),
     ]);
-    setGym(ctx.gym);
-    setMembers(mem.members ?? []);
-    setPayments(pay.payments ?? []);
-    setDue(dueData);
-    setEntries(ent);
+    setGymData({
+      gymId: ctx.gym.id,
+      gymName: ctx.gym.name,
+      gymTimezone: ctx.gym.timezone,
+      members: mem.members ?? [],
+      payments: pay.payments ?? [],
+      due: dueData,
+      entries: ent,
+      loaded: true,
+    });
     setDenied(false);
     setError(null);
-  }, []);
+  }, [setGymData]);
+
+  // Logo y nombre reales del coach (Personalización), no gyms.logo_url.
+  useEffect(() => {
+    if (usuario?.rol !== "coach" || uiBrandLogoUrl) return;
+    let activo = true;
+    getCoachBranding(usuario.id)
+      .then((b) => {
+        if (!activo) return;
+        setGymData({ brandName: b?.brandName ?? null, brandLogoUrl: b?.brandLogoUrl ?? null });
+      })
+      .catch(() => {});
+    return () => { activo = false; };
+  }, [usuario?.id, usuario?.rol, uiBrandLogoUrl, setGymData]);
 
   useEffect(() => {
     if (usuario?.rol === "coach") refreshGymEnabled();
   }, [usuario?.id, usuario?.rol, refreshGymEnabled]);
 
   useEffect(() => {
-    // Mientras la capacidad gym no esté resuelta (undefined) se mantiene en
-    // "cargando"; recién cuando el backend/refresh confirma true se consulta el
-    // módulo, y sólo un false firme muestra "Acceso denegado".
     if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled === undefined) {
       setLoading(true);
       return;
     }
     if (usuario.gymEnabled !== true) {
+      setLoading(false);
+      return;
+    }
+    // Si ya hay datos cargados para este gimnasio, no se vuelve a consultar:
+    // se conserva el estado al regresar sin "refresco" visual.
+    if (uiLoaded && uiGymId) {
       setLoading(false);
       return;
     }
@@ -116,14 +147,12 @@ export default function GymPage() {
       })
       .finally(() => { if (activo) setLoading(false); });
     return () => { activo = false; };
-    // `reloadAll` es estable; no se re-ejecuta al recuperar el foco.
-  }, [usuario?.id, usuario?.rol, usuario?.gymEnabled, reloadAll]);
+  }, [usuario?.id, usuario?.rol, usuario?.gymEnabled, uiLoaded, uiGymId, reloadAll]);
 
   // Sincroniza el estado de recepción con el Fullscreen API.
   useEffect(() => {
     if (!reception) return;
     if (canFullscreen()) enterFullscreen(receptionRef.current);
-
     const onFsChange = () => {
       const d: any = document;
       const active = Boolean(d.fullscreenElement || d.webkitFullscreenElement);
@@ -168,7 +197,16 @@ export default function GymPage() {
     );
   }
 
-  // Modo recepción: overlay de pantalla completa que cubre todo (menú incluido).
+  // Contexto visual: logo/nombre de Personalización (fallback al nombre del gym).
+  // Se limpia cualquier sufijo de prueba "(Test)" únicamente en la presentación.
+  const cleanName = (uiBrandName || uiGymName || "Gimnasio").replace(/\s*\(test\)\s*$/i, "").trim() || "Gimnasio";
+  const gymForUi = {
+    id: uiGymId ?? "",
+    name: cleanName,
+    timezone: uiGymTimezone,
+    logo_url: uiBrandLogoUrl,
+  };
+
   if (reception) {
     return (
       <div
@@ -177,7 +215,7 @@ export default function GymPage() {
       >
         <div className="w-full max-w-3xl mx-auto">
           <GymEntryControl
-            gym={gym}
+            gym={gymForUi}
             reception
             onToggleReception={toggleReception}
             onRegistered={() => { reloadAll().catch(() => {}); }}
@@ -222,24 +260,24 @@ export default function GymPage() {
         <>
           {tab === "ingreso" && (
             <GymEntryControl
-              gym={gym}
+              gym={gymForUi}
               reception={false}
               onToggleReception={toggleReception}
               onRegistered={() => { reloadAll().catch(() => {}); }}
             />
           )}
-          {tab === "socios" && <GymMembers members={members} onReload={reloadAll} />}
+          {tab === "socios" && <GymMembers members={uiMembers} onReload={reloadAll} />}
           {tab === "pagos" && (
             <GymPayments
-              members={members}
-              payments={payments}
-              timezone={gym?.timezone ?? "America/Argentina/Buenos_Aires"}
+              members={uiMembers}
+              payments={uiPayments}
+              timezone={uiGymTimezone}
               onReload={reloadAll}
             />
           )}
-          {tab === "vencimientos" && due && <GymDue data={due} onReload={reloadAll} />}
+          {tab === "vencimientos" && uiDue && <GymDue data={uiDue} onReload={reloadAll} />}
           {tab === "historial" && (
-            <GymEntriesHistory data={entries} members={members} onReload={reloadEntries} />
+            <GymEntriesHistory data={uiEntries} members={uiMembers} onReload={reloadEntries} />
           )}
         </>
       )}
