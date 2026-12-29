@@ -86,7 +86,13 @@ export interface Usuario {
   gymEnabled?: boolean;
   /** True cuando el alumno pertenece a un coach con capacidad gym y aún no registró DNI. */
   gymDniRequired?: boolean;
+  /** True cuando el alumno debe registrarse ya (estado resuelto): dispara el modal bloqueante. */
   gymDniPending?: boolean;
+  /**
+   * True mientras el estado de DNI aún no se resolvió (cargando o error).
+   * El modal NO se muestra en este estado. Se reintenta en el próximo refresh.
+   */
+  gymDniUnknown?: boolean;
 }
 
 export interface Alumno {
@@ -756,24 +762,28 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!u || u.rol !== "alumno") return;
     const { getStudentHasDni } = await import("./gym-access");
     const hasDni = await getStudentHasDni();
+    // Tri-estado: null = sin resolver (no se muestra modal ni se descarta);
+    // true = no requiere DNI; false = debe registrarlo (modal bloqueante).
+    if (hasDni === null) return;
     set({
       usuarioActual: {
         ...get().usuarioActual!,
         gymDniRequired: !hasDni,
         gymDniPending: !hasDni,
+        gymDniUnknown: false,
       },
     });
   },
   clearGymDniPending: () => {
     const u = get().usuarioActual;
     if (!u) return;
-    set({ usuarioActual: { ...u, gymDniPending: false, gymDniRequired: false } });
+    set({ usuarioActual: { ...u, gymDniPending: false, gymDniRequired: false, gymDniUnknown: false } });
   },
   iniciarSesion: async (rol, nombre, email) => {
     const { data: { user } } = await supabase.auth.getUser();
     const id = user?.id ?? `anon_${Date.now()}`;
     const telefono = loadTelefono() || undefined;
-    set({ usuarioActual: { id, nombre, email, rol, telefono, brandingEnabled: rol === "coach" ? (loadCachedBrandingEnabled(id) ?? undefined) : undefined, paginaWebEnabled: rol === "coach" ? (loadCachedPaginaWebEnabled(id) ?? undefined) : undefined, gymEnabled: rol === "coach" ? (loadCachedGymEnabled(id) ?? undefined) : undefined } });
+    set({ usuarioActual: { id, nombre, email, rol, telefono, brandingEnabled: rol === "coach" ? (loadCachedBrandingEnabled(id) ?? undefined) : undefined, paginaWebEnabled: rol === "coach" ? (loadCachedPaginaWebEnabled(id) ?? undefined) : undefined, gymEnabled: rol === "coach" ? (loadCachedGymEnabled(id) ?? undefined) : undefined, gymDniUnknown: rol === "alumno" ? true : undefined } });
     if (rol === "coach") { get().refreshBrandingEnabled(); get().refreshPaginaWebEnabled(); get().refreshGymEnabled(); }
     if (rol === "alumno") { get().refreshStudentGymDni(); }
   },

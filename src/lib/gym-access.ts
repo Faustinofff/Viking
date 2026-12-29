@@ -35,23 +35,34 @@ export function loadCachedGymEnabled(userId: string): boolean | null {
 }
 
 /**
- * Estado real de DNI del alumno autenticado. El endpoint valida la sesión en
- * backend y devuelve SOLO boolean (nunca expone el número de DNI al alumno).
- * Alumnos no vinculados a un gimnasio con capacidad gym no requieren DNI.
+ * Estado real de DNI del alumno autenticado (tri-estado).
+ * El endpoint valida la sesión en backend y devuelve SOLO boolean
+ * (nunca expone el número de DNI al alumno).
+ *
+ * Devuelve:
+ *   - true   → no requiere DNI (no pertenece a un gym habilitado, o ya lo tiene)
+ *   - false  → es alumno de gym habilitado y aún no tiene DNI (debe registrarlo)
+ *   - null   → no se pudo determinar (sesión ausente o error). NO se asume
+ *              ninguna de las dos ramas: el modal permanece oculto y el estado
+ *              queda sin resolver (se reintenta en el próximo refresh).
+ *
+ * Alumnos no vinculados a un gimnasio con capacidad gym NO requieren DNI.
  */
-export async function getStudentHasDni(): Promise<boolean> {
+export async function getStudentHasDni(): Promise<boolean | null> {
   const { data: sesion } = await supabase.auth.getSession();
   const token = sesion.session?.access_token;
-  if (!token) return true;
+  if (!token) return null;
   try {
     const res = await fetch("/api/student/gym-dni", {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
-    if (!res.ok) return true;
-    const data = await res.json().catch(() => ({}));
-    return data?.gymRequired === false || data?.hasDni === true;
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data) return null;
+    if (data.gymRequired === false) return true;
+    return data.hasDni === true;
   } catch {
-    return true;
+    return null;
   }
 }

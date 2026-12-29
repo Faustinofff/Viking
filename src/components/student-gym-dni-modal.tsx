@@ -20,7 +20,6 @@ export default function StudentGymDniModal() {
   const firstInput = useRef<HTMLInputElement>(null);
 
   const bloqueado = usuario?.rol === "alumno" && usuario.gymDniPending === true;
-
   useEffect(() => {
     if (!bloqueado) return;
     firstInput.current?.focus();
@@ -41,10 +40,15 @@ export default function StudentGymDniModal() {
   }, [bloqueado]);
 
   useEffect(() => {
-    if (usuario?.rol === "alumno" && !usuario.gymDniRequired) {
-      refreshStudentGymDni();
+    if (usuario?.rol !== "alumno") return;
+    // El estado de DNI lo resuelve refreshStudentGymDni() (disparado desde
+    // auth-provider). Aquí solo se reintenta si quedó sin resolver (error):
+    // mientras esté "unknown" NO se muestra el modal.
+    if (usuario.gymDniUnknown === true) {
+      const t = setTimeout(() => refreshStudentGymDni(), 800);
+      return () => clearTimeout(t);
     }
-  }, [usuario?.id, usuario?.rol]);
+  }, [usuario?.id, usuario?.rol, usuario?.gymDniUnknown]);
 
   if (!bloqueado) return null;
 

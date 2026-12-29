@@ -110,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           setUsuario({
             id: user.id, nombre, email: user.email ?? "", rol,
-            ...(rol === "alumno" ? { gymDniRequired: true, gymDniPending: true } : {}),
+            ...(rol === "alumno" ? { gymDniUnknown: true } : {}),
           });
           trackLogin();
           if (rol === "alumno") {
@@ -147,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }).catch(() => {});
           setUsuario({
             id: user.id, nombre, email: user.email ?? "", rol,
-            ...(rol === "alumno" ? { gymDniRequired: true, gymDniPending: true } : {}),
+            ...(rol === "alumno" ? { gymDniUnknown: true } : {}),
           });
           trackLogin();
           if (rol === "alumno") {
