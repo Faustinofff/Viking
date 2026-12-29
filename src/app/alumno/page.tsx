@@ -7,6 +7,7 @@ import { computeStreak, getCurrentWeek } from "@/lib/streak";
 import StreakCard from "@/components/streak-card";
 import MealScanner from "@/components/meal-scanner";
 import TutorialButton from "@/components/tutorial-button";
+import StudentGymNotices from "@/components/student-gym-notices";
 
 const MEAL_CHECK_KEY = "viking_meal_checks";
 
@@ -116,6 +117,8 @@ export default function StudentDashboard() {
           {hoy.toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}
         </p>
       </div>
+
+      <StudentGymNotices />
 
       {streakListo && <StreakCard streak={racha} days={semanaRacha} />}
 

@@ -108,8 +108,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!existing) {
             await createProfile(user.id, user.email ?? "", nombre, rol).catch(() => {});
           }
-          setUsuario({ id: user.id, nombre, email: user.email ?? "", rol });
+          setUsuario({
+            id: user.id, nombre, email: user.email ?? "", rol,
+            ...(rol === "alumno" ? { gymDniRequired: true, gymDniPending: true } : {}),
+          });
           trackLogin();
+          if (rol === "alumno") {
+            useAppStore.getState().refreshStudentGymDni();
+          }
           if (isAdmin(user.email)) {
             router.replace("/admin");
           } else if (pathname !== "/admin" && pathname !== "/auth/onboarding") {
@@ -139,8 +145,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               createProfile(user.id, user.email ?? "", nombre, rol).catch(() => {});
             }
           }).catch(() => {});
-          setUsuario({ id: user.id, nombre, email: user.email ?? "", rol });
+          setUsuario({
+            id: user.id, nombre, email: user.email ?? "", rol,
+            ...(rol === "alumno" ? { gymDniRequired: true, gymDniPending: true } : {}),
+          });
           trackLogin();
+          if (rol === "alumno") {
+            useAppStore.getState().refreshStudentGymDni();
+          }
           if (isAdmin(user.email)) {
             if (window.location.pathname !== "/admin") {
               window.setTimeout(() => { void hardNavigate("/admin"); }, 50);

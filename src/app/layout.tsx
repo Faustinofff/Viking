@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import Script from "next/script";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
+import StudentGymDniModal from "@/components/student-gym-dni-modal";
 import DynamicPwaHead from "@/components/dynamic-pwa-head";
 import { resolvePwaBrand, UID_COOKIE, type PwaBrand } from "@/lib/pwa-ssr";
 
@@ -154,6 +155,7 @@ fbq('init', '1103556165749547');
         </noscript>
         <AuthProvider>
           {children}
+          <StudentGymDniModal />
           <DynamicPwaHead />
         </AuthProvider>
       </body>

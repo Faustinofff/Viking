@@ -8,6 +8,7 @@ import { PLANES_SUSCRIPCION, formatearPrecio } from "@/lib/experimental";
 import { EtiquetaPromo, PrecioReferencia } from "@/components/plan-promocion";
 import { PLANES_PREMIUM, premiumHabilitaPersonalizacion, premiumHabilitaPaginaWeb } from "@/lib/data";
 import { esPaginaWebVisible } from "@/lib/pagina-web";
+import { GYM_NAV } from "@/lib/gym-nav";
 import { ThemeToggle, useThemeMode } from "@/components/theme-toggle";
 import ChatDialog from "@/components/chat";
 import AppBrandMark from "@/components/app-brand";
@@ -108,6 +109,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const nav = usuario?.rol === "coach"
     ? [...NAV,
+      ...(usuario?.gymEnabled === true ? [GYM_NAV] : []),
       ...(usuario?.brandingEnabled === true || premiumHabilitaPersonalizacion(premium) ? [PERSONALIZACION_NAV] : []),
       ...(esPaginaWebVisible(usuario.email, usuario.paginaWebEnabled) || premiumHabilitaPaginaWeb(premium) ? [PAGINA_WEB_NAV] : [])]
     : NAV;
@@ -115,14 +117,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     if (usuario?.rol === "coach") {
       useAppStore.getState().syncCoachData();
-useAppStore.getState().refreshBrandingEnabled();
+      useAppStore.getState().refreshBrandingEnabled();
       useAppStore.getState().refreshPaginaWebEnabled();
+      useAppStore.getState().refreshGymEnabled();
     }
   }, [usuario?.id]);
 
   useEffect(() => {
     const onFocus = () => {
-      if (usuario?.rol === "coach") { useAppStore.getState().refreshBrandingEnabled(); useAppStore.getState().refreshPaginaWebEnabled(); }
+      if (usuario?.rol === "coach") { useAppStore.getState().refreshBrandingEnabled(); useAppStore.getState().refreshPaginaWebEnabled(); useAppStore.getState().refreshGymEnabled(); }
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
