@@ -19,7 +19,16 @@ export default function StudentGymDniModal() {
   const [saving, setSaving] = useState(false);
   const firstInput = useRef<HTMLInputElement>(null);
 
-  const bloqueado = usuario?.rol === "alumno" && usuario.gymDniPending === true;
+  // El modal SOLO aparece cuando el backend confirmó de forma expresa que:
+  //   - es alumno (rol === "alumno"),
+  //   - su entrenador tiene gym habilitado Y aún no tiene DNI (gymDniRequired === true),
+  //   - y el estado ya está resuelto (no está en "unknown").
+  // Cualquier valor indefinido/cargando/error mantiene el modal completamente invisible.
+  const bloqueado =
+    usuario?.rol === "alumno" &&
+    usuario.gymDniRequired === true &&
+    usuario.gymDniPending === true &&
+    usuario.gymDniUnknown !== true;
   useEffect(() => {
     if (!bloqueado) return;
     firstInput.current?.focus();
