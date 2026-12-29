@@ -124,14 +124,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [usuario?.id]);
 
   useEffect(() => {
+    // Sólo se refrescan permisos al recuperar el foco real (no en cada
+    // visibilitychange), para no recargar visualmente la sección al volver
+    // de otra aplicación con Alt+Tab o al minimizar/restaurar.
     const onFocus = () => {
       if (usuario?.rol === "coach") { useAppStore.getState().refreshBrandingEnabled(); useAppStore.getState().refreshPaginaWebEnabled(); useAppStore.getState().refreshGymEnabled(); }
     };
     window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
     return () => {
       window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
     };
   }, [usuario?.id]);
 

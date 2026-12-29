@@ -44,6 +44,17 @@ function isIos(): boolean {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+/** Navegador de escritorio: sin soporte táctil y sin UA móvil. */
+function isDesktop(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const mobileUa = /Mobi|Android|iPhone|iPad|iPod/i.test(ua);
+  const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const narrow = window.matchMedia?.("(hover: none) and (max-width: 820px)").matches ?? false;
+  // Escritorio = no es un dispositivo móvil conocido, tiene pointer fino y no es tablet.
+  return !mobileUa && !coarse && !narrow;
+}
+
 function isInAppBrowser(): boolean {
   if (typeof window === "undefined") return false;
   const ua = navigator.userAgent || "";
@@ -165,12 +176,17 @@ export function InstallTutorialModal({ open, onClose }: { open: boolean; onClose
   );
 }
 
-/** Botón discreto para el header del sistema autenticado. Se oculta cuando la app ya corre como PWA instalada. */
+/** Botón discreto para el header del sistema autenticado. Se oculta cuando la app ya corre como PWA instalada o se usa un navegador de escritorio. */
 export default function InstallHeaderButton({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   const standalone = useIsStandalone();
   const [open, setOpen] = useState(false);
+  const [desktop, setDesktop] = useState(false);
 
-  if (standalone) return null;
+  useEffect(() => {
+    setDesktop(isDesktop());
+  }, []);
+
+  if (standalone || desktop) return null;
 
   return (
     <>

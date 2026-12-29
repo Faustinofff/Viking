@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppStore } from "@/lib/store";
 import { gymFetch } from "@/components/gym/gym-api";
@@ -19,11 +19,44 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "historial", label: "Historial de ingresos" },
 ];
 
+interface GymInfo {
+  id: string;
+  name: string;
+  timezone: string;
+  logo_url: string | null;
+}
+
+function canFullscreen(): boolean {
+  return typeof document !== "undefined" && Boolean(
+    document.documentElement.requestFullscreen || (document as any).webkitRequestFullscreen
+  );
+}
+
+async function enterFullscreen(el: HTMLElement | null): Promise<void> {
+  const target: any = el ?? document.documentElement;
+  try {
+    if (target.requestFullscreen) await target.requestFullscreen();
+    else if (target.webkitRequestFullscreen) target.webkitRequestFullscreen();
+  } catch {
+    /* Fullscreen API no disponible o denegada: se continúa sin pantalla completa. */
+  }
+}
+
+async function exitFullscreen(): Promise<void> {
+  const d: any = document;
+  try {
+    if (d.exitFullscreen) await d.exitFullscreen();
+    else if (d.webkitExitFullscreen) d.webkitExitFullscreen();
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function GymPage() {
   const usuario = useAppStore((s) => s.usuarioActual);
   const refreshGymEnabled = useAppStore((s) => s.refreshGymEnabled);
   const [tab, setTab] = useState<Tab>("ingreso");
-  const [gym, setGym] = useState<{ id: string; name: string; timezone: string; logo_url: string | null } | null>(null);
+  const [gym, setGym] = useState<GymInfo | null>(null);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [due, setDue] = useState<DueData | null>(null);
@@ -31,6 +64,8 @@ export default function GymPage() {
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reception, setReception] = useState(false);
+  const receptionRef = useRef<HTMLDivElement>(null);
 
   const reloadEntries = useCallback(async (params?: URLSearchParams) => {
     const qs = params?.toString() ? `?${params.toString()}` : "";
@@ -40,7 +75,7 @@ export default function GymPage() {
 
   const reloadAll = useCallback(async () => {
     const [ctx, mem, pay, dueData, ent] = await Promise.all([
-      gymFetch<{ gym: { id: string; name: string; timezone: string; logo_url: string | null } }>("/api/gym/context"),
+      gymFetch<{ gym: GymInfo }>("/api/gym/context"),
       gymFetch<{ members: MemberRow[] }>("/api/gym/members"),
       gymFetch<{ payments: PaymentRow[] }>("/api/gym/payments"),
       gymFetch<DueData>("/api/gym/due"),
@@ -81,7 +116,35 @@ export default function GymPage() {
       })
       .finally(() => { if (activo) setLoading(false); });
     return () => { activo = false; };
+    // `reloadAll` es estable; no se re-ejecuta al recuperar el foco.
   }, [usuario?.id, usuario?.rol, usuario?.gymEnabled, reloadAll]);
+
+  // Sincroniza el estado de recepción con el Fullscreen API.
+  useEffect(() => {
+    if (!reception) return;
+    if (canFullscreen()) enterFullscreen(receptionRef.current);
+
+    const onFsChange = () => {
+      const d: any = document;
+      const active = Boolean(d.fullscreenElement || d.webkitFullscreenElement);
+      if (!active) setReception(false);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
+  }, [reception]);
+
+  const toggleReception = useCallback(async () => {
+    if (reception) {
+      await exitFullscreen();
+      setReception(false);
+    } else {
+      setReception(true);
+    }
+  }, [reception]);
 
   if (!usuario || usuario.rol !== "coach" || usuario.gymEnabled === undefined) {
     return (
@@ -105,20 +168,27 @@ export default function GymPage() {
     );
   }
 
+  // Modo recepción: overlay de pantalla completa que cubre todo (menú incluido).
+  if (reception) {
+    return (
+      <div
+        ref={receptionRef}
+        className="fixed inset-0 z-[9999] bg-bg-primary flex items-center justify-center p-4 md:p-8 overflow-auto"
+      >
+        <div className="w-full max-w-3xl mx-auto">
+          <GymEntryControl
+            gym={gym}
+            reception
+            onToggleReception={toggleReception}
+            onRegistered={() => { reloadAll().catch(() => {}); }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto space-y-6">
-      <div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <h1 className="text-xl font-bold text-white">{gym?.name ?? "Gimnasio"}</h1>
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border bg-accent/10 text-accent border-accent/20">
-            Módulo GYM
-          </span>
-        </div>
-        <p className="text-xs text-white/40 mt-0.5">
-          {gym ? `Zona horaria: ${gym.timezone}` : "Cargando contexto del gimnasio..."}
-        </p>
-      </div>
-
       <div className="flex gap-1.5 overflow-x-auto border-b border-white/[0.06] pb-2 hide-scrollbar">
         {TABS.map((t) => (
           <button
@@ -150,7 +220,14 @@ export default function GymPage() {
         </div>
       ) : (
         <>
-          {tab === "ingreso" && <GymEntryControl onRegistered={() => { reloadAll().catch(() => {}); }} />}
+          {tab === "ingreso" && (
+            <GymEntryControl
+              gym={gym}
+              reception={false}
+              onToggleReception={toggleReception}
+              onRegistered={() => { reloadAll().catch(() => {}); }}
+            />
+          )}
           {tab === "socios" && <GymMembers members={members} onReload={reloadAll} />}
           {tab === "pagos" && (
             <GymPayments

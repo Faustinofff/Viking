@@ -37,6 +37,15 @@ export default function GymPayments({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const q = search.trim().toLowerCase();
+  const filteredMembers = q
+    ? members.filter((m) =>
+        (m.nombre ?? "").toLowerCase().includes(q) ||
+        (m.dni ?? "").toLowerCase().includes(q)
+      )
+    : members;
 
   const registrar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,12 +90,35 @@ export default function GymPayments({
         <form onSubmit={registrar} className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-5">
           <div className="md:col-span-2">
             <label className="label block mb-1.5">Socio</label>
-            <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
+            <div className="relative">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar socio por nombre o apellido..."
+                aria-label="Buscar socio por nombre o apellido"
+                className="input pr-9"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white text-lg leading-none"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <select className="input mt-2" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
               <option value="">Seleccioná un socio...</option>
-              {members.map((m) => (
+              {filteredMembers.map((m) => (
                 <option key={m.id} value={m.id}>{m.nombre} · DNI {m.dni ?? "sin registrar"}</option>
               ))}
             </select>
+            {q && filteredMembers.length === 0 && (
+              <p className="text-[11px] text-white/35 mt-1.5">No se encontraron socios que coincidan con la búsqueda.</p>
+            )}
           </div>
           <div>
             <label className="label block mb-1.5">Fecha de pago</label>

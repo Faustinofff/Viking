@@ -211,6 +211,40 @@
   }
 }
 
+/* ─── CONTROL DE ACCESO: animación de check / cruz ──────────────
+   Dibuja progresivamente el contorno del círculo y luego el trazo
+   interno (check verde o X roja) usando stroke-dashoffset. */
+@keyframes gym-ring-draw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes gym-mark-draw {
+  to { stroke-dashoffset: 0; }
+}
+.gym-result-ring {
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  animation: gym-ring-draw 0.4s ease-out forwards;
+}
+.gym-result-mark {
+  stroke-dasharray: 80;
+  stroke-dashoffset: 80;
+  animation: gym-mark-draw 0.3s ease-out 0.4s forwards;
+}
+.gym-result-pop {
+  animation: check-pop 0.28s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gym-result-ring,
+  .gym-result-mark {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+  .gym-result-pop {
+    animation: none;
+  }
+}
+
 /* ─── ONBOARDING DEL COACH ───
    El objetivo queda visible y muy por encima del resto: la consigna acompaña,
    pero nunca compite con el elemento que hay que tocar. */
