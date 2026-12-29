@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
 
   const client = getServiceClient();
   if (!client) {
-    return NextResponse.json({ error: "Falta SUPABASE_SERVICE_ROLE_KEY" }, { status: 500, headers: noStore() });
+    return NextResponse.json({ error: "Falta SUPABASE_SECRET_KEY" }, { status: 500, headers: noStore() });
   }
 
   const { data: row, error } = await client

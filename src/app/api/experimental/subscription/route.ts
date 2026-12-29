@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
   const client = getServiceClient();
   if (!client) {
     return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY en el servidor" },
+      { error: "Falta SUPABASE_SECRET_KEY en el servidor" },
       { status: 500, headers: noStore() }
     );
   }
@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
   const client = getServiceClient();
   if (!client) {
     return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY en el servidor" },
+      { error: "Falta SUPABASE_SECRET_KEY en el servidor" },
       { status: 500, headers: noStore() }
     );
   }

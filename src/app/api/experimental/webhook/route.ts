@@ -182,7 +182,7 @@ export async function POST(req: Request) {
 
   const client = getServiceClient();
   if (!client) {
-    return NextResponse.json({ error: "Falta SUPABASE_SERVICE_ROLE_KEY" }, { status: 500, headers: noStore() });
+    return NextResponse.json({ error: "Falta SUPABASE_SECRET_KEY" }, { status: 500, headers: noStore() });
   }
 
   // ── Idempotencia: misma notificación → mismo event_key → se ignora ──

@@ -53,7 +53,7 @@ const MAX_IMAGE_CHARS = 4_000_000; // ~3 MB binarios (límite de body en Vercel 
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+const supabaseServiceKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
 
 const FRANJAS_VALIDAS = new Set(FRANJAS.map((f) => f.id as string));
 
