@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/admin";
 import { authenticateUser, extractToken } from "@/lib/gym-permissions";
+import { resolveActiveGymBySlug } from "@/lib/gym-public";
 import { normalizeGymSlug, gymToday } from "@/lib/gym";
 
 export const dynamic = "force-dynamic";
@@ -32,38 +33,13 @@ export async function POST(req: NextRequest) {
 
   const admin = getAdminClient();
 
-  // Resolver gimnasio por slug (server-side).
-  const { data: gym, error: gymErr } = await admin
-    .from("gyms")
-    .select("id, name, slug, timezone")
-    .ilike("slug", slug)
-    .maybeSingle();
-
-  if (gymErr || !gym) {
+  // Resolver gimnasio activo por slug en servidor (mismo algoritmo que /g/[slug]).
+  const resolved = await resolveActiveGymBySlug(slug);
+  if (!resolved) {
     return NextResponse.json({ ok: false, error: "El gimnasio no existe o el enlace no es válido.", code: "NOT_FOUND" } satisfies JoinResult, { status: 404 });
   }
-
-  const { data: link } = await admin
-    .from("coach_gyms")
-    .select("coach_id")
-    .eq("gym_id", gym.id)
-    .order("id", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (!link?.coach_id) {
-    return NextResponse.json({ ok: false, error: "El gimnasio no está disponible.", code: "NOT_AVAILABLE" } satisfies JoinResult, { status: 404 });
-  }
-
-  const { data: coach } = await admin
-    .from("profiles")
-    .select("id, role, gym_enabled")
-    .eq("id", link.coach_id)
-    .maybeSingle();
-
-  if (!coach || coach.role !== "coach" || coach.gym_enabled !== true) {
-    return NextResponse.json({ ok: false, error: "El gimnasio no está disponible.", code: "NOT_AVAILABLE" } satisfies JoinResult, { status: 404 });
-  }
+  const gym = { id: resolved.gymId, name: resolved.gymName, timezone: resolved.gymTimezone };
+  const coach = { id: resolved.coachId };
 
   // Perfil del usuario autenticado.
   const { data: profile } = await admin

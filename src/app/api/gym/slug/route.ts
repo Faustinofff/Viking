@@ -39,6 +39,9 @@ export async function PATCH(req: NextRequest) {
 
   if (error) {
     if (error.code === "23505") return gymError("Ese identificador ya está en uso por otro gimnasio", 409);
+    if (String(error.message ?? "").toLowerCase().includes("column")) {
+      return gymError("Falta aplicar la migración docs/migration-gym-login-slug.sql en Supabase", 500);
+    }
     return gymError(error.message, 500);
   }
 

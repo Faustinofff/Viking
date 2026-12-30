@@ -2,46 +2,50 @@ import { NextRequest } from "next/server";
 import { requireGymCoach } from "@/lib/gym-permissions";
 import { gymError, gymJson } from "@/lib/gym-http";
 import { getAdminClient } from "@/lib/admin";
-import { normalizeGymSlug, slugifyGymName } from "@/lib/gym";
+import { normalizeGymSlug } from "@/lib/gym";
+import { candidateGymSlugs, slugSeedForGym } from "@/lib/gym-slug";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-async function ensureGymSlug(admin: ReturnType<typeof getAdminClient>, gymId: string, gymName: string, currentSlug: string | null): Promise<string | null> {
+async function ensureGymSlug(admin: ReturnType<typeof getAdminClient>, gymId: string, seedName: string, currentSlug: string | null): Promise<string | null> {
   const existing = normalizeGymSlug(currentSlug);
   if (existing) return existing;
 
-  const base = slugifyGymName(gymName) || "gimnasio";
-  const candidates = [base, `${base}-${gymId.replace(/-/g, "").slice(0, 6)}`];
-
-  for (const candidate of candidates) {
-    const normalized = normalizeGymSlug(candidate);
-    if (!normalized) continue;
-    const { data: taken } = await admin
-      .from("gyms")
-      .select("id")
-      .ilike("slug", normalized)
-      .maybeSingle();
-    if (taken && taken.id !== gymId) continue;
-    const { error } = await admin
-      .from("gyms")
-      .update({ slug: normalized })
-      .eq("id", gymId)
-      .is("slug", null); // no sobrescribir si ya se seteo en carrera
-    if (!error) {
-      // re-leer por si la carrera ganó otro
-      const { data: after } = await admin.from("gyms").select("slug").eq("id", gymId).maybeSingle();
-      return normalizeGymSlug((after as any)?.slug) ?? normalized;
+  const candidates = candidateGymSlugs(seedName, gymId);
+  const { data: allGyms } = await admin.from("gyms").select("id, slug");
+  const takenSlugs = new Set<string>();
+  let columnAvailable = true;
+  for (const g of (allGyms ?? []) as Array<{ id: string; slug?: string | null }>) {
+    if ("slug" in g) {
+      const n = normalizeGymSlug(g.slug);
+      if (n) takenSlugs.add(n);
+    } else {
+      columnAvailable = false;
     }
   }
-  // último recurso: sufijo estable por id
-  const fallback = normalizeGymSlug(`${base}-${gymId.replace(/-/g, "").slice(0, 8)}`);
-  if (fallback) {
-    await admin.from("gyms").update({ slug: fallback }).eq("id", gymId).is("slug", null);
-    const { data: after } = await admin.from("gyms").select("slug").eq("id", gymId).maybeSingle();
-    return normalizeGymSlug((after as any)?.slug) ?? fallback;
+
+  for (const candidate of candidates) {
+    if (takenSlugs.has(candidate)) continue;
+    if (!columnAvailable) {
+      // Sin migración aplicada: se devuelve el slug determinista para que el
+      // enlace y el QR funcionen; /g/[slug] lo resuelve por el mismo algoritmo.
+      return candidate;
+    }
+    const { error } = await admin
+      .from("gyms")
+      .update({ slug: candidate })
+      .eq("id", gymId)
+      .is("slug", null); // no sobrescribir si ya se seteó en carrera
+    if (!error) {
+      const { data: after } = await admin.from("gyms").select("slug").eq("id", gymId).maybeSingle();
+      return normalizeGymSlug((after as any)?.slug) ?? candidate;
+    }
+    // Si la columna no existe en BD, seguir con el candidato determinista.
+    if (String(error?.message ?? "").toLowerCase().includes("column")) return candidate;
   }
-  return null;
+
+  return candidates[0] ?? null;
 }
 
 /** Devuelve el contexto del gimnasio del coach autenticado (sin DNI),
@@ -77,7 +81,7 @@ export async function GET(req: NextRequest) {
   let slug: string | null = coach.gymSlug ?? null;
   try {
     const admin = getAdminClient();
-    slug = await ensureGymSlug(admin, coach.gymId, brandName || coach.gymName, coach.gymSlug);
+    slug = await ensureGymSlug(admin, coach.gymId, slugSeedForGym(coach.gymName, brandName), coach.gymSlug);
   } catch {
     /* si falla, se devuelve sin slug; el panel mostrará estado de error */
   }
