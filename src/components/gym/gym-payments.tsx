@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { formatFechaCorta, formatMonto, gymToday } from "@/lib/gym";
+import { useGymUiStore } from "@/lib/gym-ui-store";
 import { gymFetch } from "./gym-api";
 import type { MemberRow } from "./gym-members";
 
@@ -37,7 +38,8 @@ export default function GymPayments({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
-  const [search, setSearch] = useState("");
+  const search = useGymUiStore((s) => s.paymentsSearch);
+  const setSearch = useGymUiStore((s) => s.setPaymentsSearch);
 
   const q = search.trim().toLowerCase();
   const filteredMembers = q

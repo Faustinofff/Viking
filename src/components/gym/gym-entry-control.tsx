@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizarDni } from "@/lib/gym";
+import { useGymUiStore } from "@/lib/gym-ui-store";
 import { gymFetch, randomKey } from "./gym-api";
 import GymResult, { resultTone, type EntryResultData } from "./gym-result";
 
@@ -21,7 +22,8 @@ interface Props {
 const RESULT_VISIBLE_MS = 4000;
 
 export default function GymEntryControl({ gym, reception, onToggleReception, onRegistered }: Props) {
-  const [dni, setDni] = useState("");
+  const dni = useGymUiStore((s) => s.dni);
+  const setDni = useGymUiStore((s) => s.setDni);
   const [result, setResult] = useState<EntryResultData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

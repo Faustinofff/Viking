@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppStore } from "@/lib/store";
 import { useGymUiStore, type GymTab } from "@/lib/gym-ui-store";
-import { getCoachBranding } from "@/lib/branding";
 import { gymFetch } from "@/components/gym/gym-api";
 import GymEntryControl from "@/components/gym/gym-entry-control";
 import GymMembers, { type MemberRow } from "@/components/gym/gym-members";
@@ -85,7 +84,7 @@ export default function GymPage() {
 
   const reloadAll = useCallback(async () => {
     const [ctx, mem, pay, dueData, ent] = await Promise.all([
-      gymFetch<{ gym: GymInfo }>("/api/gym/context"),
+      gymFetch<{ gym: GymInfo; branding?: { brandName: string | null; brandLogoUrl: string | null } }>("/api/gym/context"),
       gymFetch<{ members: MemberRow[] }>("/api/gym/members"),
       gymFetch<{ payments: PaymentRow[] }>("/api/gym/payments"),
       gymFetch<DueData>("/api/gym/due"),
@@ -95,6 +94,8 @@ export default function GymPage() {
       gymId: ctx.gym.id,
       gymName: ctx.gym.name,
       gymTimezone: ctx.gym.timezone,
+      brandName: ctx.branding?.brandName ?? null,
+      brandLogoUrl: ctx.branding?.brandLogoUrl ?? null,
       members: mem.members ?? [],
       payments: pay.payments ?? [],
       due: dueData,
@@ -104,19 +105,6 @@ export default function GymPage() {
     setDenied(false);
     setError(null);
   }, [setGymData]);
-
-  // Logo y nombre reales del coach (Personalización), no gyms.logo_url.
-  useEffect(() => {
-    if (usuario?.rol !== "coach" || uiBrandLogoUrl) return;
-    let activo = true;
-    getCoachBranding(usuario.id)
-      .then((b) => {
-        if (!activo) return;
-        setGymData({ brandName: b?.brandName ?? null, brandLogoUrl: b?.brandLogoUrl ?? null });
-      })
-      .catch(() => {});
-    return () => { activo = false; };
-  }, [usuario?.id, usuario?.rol, uiBrandLogoUrl, setGymData]);
 
   useEffect(() => {
     if (usuario?.rol === "coach") refreshGymEnabled();

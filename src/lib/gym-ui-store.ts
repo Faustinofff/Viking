@@ -29,7 +29,17 @@ interface GymUiState {
   entries: any;
   loaded: boolean;
 
+  // Estados de interacción que también sobreviven al desmontaje.
+  dni: string;
+  paymentsSearch: string;
+  membersSearch: string;
+  membersFiltro: string;
+
   setTab: (t: GymTab) => void;
+  setDni: (v: string) => void;
+  setPaymentsSearch: (v: string) => void;
+  setMembersSearch: (v: string) => void;
+  setMembersFiltro: (v: string) => void;
   setGymData: (d: Partial<Pick<GymUiState, "gymId" | "gymName" | "gymTimezone" | "brandName" | "brandLogoUrl" | "members" | "payments" | "due" | "entries" | "loaded">>) => void;
   reset: () => void;
 }
@@ -46,11 +56,19 @@ const initialState = {
   due: null,
   entries: { entries: [], stats: { total_attempts: 0, allowed_count: 0, denied_count: 0, unique_members: 0 } },
   loaded: false,
+  dni: "",
+  paymentsSearch: "",
+  membersSearch: "",
+  membersFiltro: "todos",
 };
 
 export const useGymUiStore = create<GymUiState>((set) => ({
   ...initialState,
   setTab: (tab) => set({ tab }),
+  setDni: (dni) => set({ dni }),
+  setPaymentsSearch: (paymentsSearch) => set({ paymentsSearch }),
+  setMembersSearch: (membersSearch) => set({ membersSearch }),
+  setMembersFiltro: (membersFiltro) => set({ membersFiltro }),
   setGymData: (d) => set(d),
   reset: () => set({ ...initialState }),
 }));

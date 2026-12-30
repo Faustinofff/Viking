@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { etiquetaEstadoCuota, claseEstadoCuota, formatFechaCorta, formatFechaHora, formatMonto } from "@/lib/gym";
+import { useGymUiStore } from "@/lib/gym-ui-store";
 import { gymFetch } from "./gym-api";
 
 export interface MemberRow {
@@ -28,8 +29,10 @@ export default function GymMembers({
   members: MemberRow[];
   onReload: () => Promise<void>;
 }) {
-  const [search, setSearch] = useState("");
-  const [filtro, setFiltro] = useState("todos");
+  const search = useGymUiStore((s) => s.membersSearch);
+  const setSearch = useGymUiStore((s) => s.setMembersSearch);
+  const filtro = useGymUiStore((s) => s.membersFiltro);
+  const setFiltro = useGymUiStore((s) => s.setMembersFiltro);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [form, setForm] = useState({ notes: "", joined_at: "", dni: "" });
   const [saving, setSaving] = useState(false);
