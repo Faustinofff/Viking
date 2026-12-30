@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getCurrentUser, onAuthStateChange, signInWithGoogleToGym } from "@/lib/auth";
+import { getProfile } from "@/lib/data";
 import { normalizarDni } from "@/lib/gym";
+import { useAppStore } from "@/lib/store";
 import { gymFetch } from "./gym-api";
 
 interface Props {
@@ -131,7 +133,34 @@ export default function GymLoginScreen({ slug, displayName, logoUrl }: Props) {
     }
   }, []);
 
-  const enterStudentApp = useCallback(() => {
+  /**
+   * `/alumno` valida `usuarioActual.rol === "alumno"` en su layout, pero
+   * AuthProvider no puebla el store mientras la ruta es /g/<slug>. Antes de
+   * navegar se comprueban sesión y perfil reales y se sincroniza el estado
+   * global (incluido el estado de DNI), sin depender de un refresh manual.
+   */
+  const enterStudentApp = useCallback(async () => {
+    const user = await getCurrentUser();
+    if (!user) throw new Error("No se pudo confirmar tu sesión. Ingresá nuevamente con Google.");
+    const profile = await getProfile(user.id);
+    if (profile?.role !== "student") {
+      throw new Error("Tu perfil de alumno todavía no está confirmado. Intentá de nuevo.");
+    }
+    const meta = (user.user_metadata ?? {}) as Record<string, any>;
+    const nombre =
+      (typeof meta.nombre === "string" && meta.nombre.trim()) ||
+      (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+      profile.display_name ||
+      user.email?.split("@")[0] ||
+      "Socio";
+    useAppStore.getState().setUsuario({
+      id: user.id,
+      nombre,
+      email: user.email ?? "",
+      rol: "alumno",
+      gymDniUnknown: false,
+    });
+    await useAppStore.getState().refreshStudentGymDni();
     try {
       localStorage.removeItem("viking_gym_slug");
       localStorage.removeItem("viking_gym_name");
@@ -168,7 +197,7 @@ export default function GymLoginScreen({ slug, displayName, logoUrl }: Props) {
         data: { nombre: `${firstName.trim()} ${lastName.trim()}`, rol: "alumno" },
       });
       await joinGym({ firstName: firstName.trim(), lastName: lastName.trim(), dni: dniCheck.dni, confirmDni });
-      enterStudentApp();
+      await enterStudentApp();
     } catch (e: any) {
       setError(e?.message ?? "No se pudo completar tu registro de socio. Intentá de nuevo.");
       submittingRef.current = false;
