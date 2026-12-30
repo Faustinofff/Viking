@@ -9,12 +9,27 @@ export async function signInWithGoogle() {
   return data;
 }
 
-/** OAuth de socio: vuelve al enlace exclusivo del gimnasio para asociar la cuenta. */
+/**
+ * OAuth de socio: fija primero la invitación firmada (cookie HttpOnly + token
+ * en el redirectTo) para que el contexto del gimnasio sobreviva a Google,
+ * incluso si el navegador vuelve por otro subdominio (www/apex).
+ */
 export async function signInWithGoogleToGym(slug: string) {
-  if (!/^[a-z0-9-]{3,48}$/.test(slug)) throw new Error("Enlace de gimnasio inválido");
+  const res = await fetch("/api/gym/invite", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slug }),
+    cache: "no-store",
+  });
+  const inv = await res.json().catch(() => ({}));
+  if (!res.ok || !inv?.ok || !inv?.token || inv.gym?.slug !== slug) {
+    throw new Error(inv?.error ?? "No se pudo preparar el acceso al gimnasio.");
+  }
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
-    options: { redirectTo: `${window.location.origin}/g/${slug}` },
+    options: {
+      redirectTo: `${window.location.origin}/g/${slug}?inv=${encodeURIComponent(inv.token)}`,
+    },
   });
   if (error) throw error;
   return data;

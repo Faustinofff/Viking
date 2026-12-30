@@ -15,15 +15,10 @@ export default function OnboardingPage() {
   const [user, setUser] = useState<any>(null);
   const [peso, setPeso] = useState("");
   const [telefono, setTelefono] = useState("");
-  const [gymSlug, setGymSlug] = useState<string | null>(null);
-  const [gymName, setGymName] = useState<string | null>(null);
 
-  useEffect(() => {
-    const slug = localStorage.getItem("viking_gym_slug");
-    const nombreGym = localStorage.getItem("viking_gym_name");
-    if (slug) { setGymSlug(slug); setGymName(nombreGym); }
-    // Quien llega desde el enlace exclusivo de un gimnasio siempre se registra como socio.
-    const rol = (slug ? "alumno" : localStorage.getItem("viking_rol")) as "coach" | "alumno" | null;
+  const initGeneral = () => {
+    try { localStorage.removeItem("viking_gym_slug"); localStorage.removeItem("viking_gym_name"); } catch {}
+    const rol = localStorage.getItem("viking_rol") as "coach" | "alumno" | null;
     if (!rol) {
       setLoading(false);
       return;
@@ -41,26 +36,26 @@ export default function OnboardingPage() {
       }
       setLoading(false);
     };
-    init();
-  }, []);
-
-  const asociarAlGimnasio = async (slug: string) => {
-    const { data: sesion } = await supabase.auth.getSession();
-    const token = sesion.session?.access_token;
-    if (!token) throw new Error("Sesión no iniciada. Volvé a ingresar.");
-    const res = await fetch("/api/gym/join", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ slug }),
-      cache: "no-store",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error ?? "No se pudo asociar tu cuenta al gimnasio.");
-    }
-    localStorage.removeItem("viking_gym_slug");
-    localStorage.removeItem("viking_gym_name");
+    void init();
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    // Si existe una invitación firmada de gimnasio, el alta SIEMPRE se hace en
+    // /g/<slug> (con DNI y asociación obligatoria), nunca por onboarding general.
+    fetch("/api/gym/invite", { cache: "no-store" })
+      .then((r) => r.json().catch(() => null))
+      .then((inv) => {
+        if (cancelled) return;
+        if (inv?.ok && inv?.gym?.slug) {
+          router.replace(`/g/${inv.gym.slug}`);
+          return;
+        }
+        initGeneral();
+      })
+      .catch(() => { if (!cancelled) initGeneral(); });
+    return () => { cancelled = true; };
+  }, [router]);
 
   const finalizar = async (u: any, rol: "coach" | "alumno", phone: string) => {
     setLoading(true);
@@ -70,11 +65,8 @@ export default function OnboardingPage() {
       await supabase.auth.updateUser({ data: { nombre, rol } });
       await createProfile(u.id, u.email ?? "", nombre, rol);
 
-      if (rol === "alumno") {
-        if (phone) {
-          try { await saveStudentPhone(u.id, phone); } catch {}
-        }
-        if (gymSlug) await asociarAlGimnasio(gymSlug);
+      if (rol === "alumno" && phone) {
+        try { await saveStudentPhone(u.id, phone); } catch {}
       }
 
       setUsuario({ id: u.id, nombre, email: u.email ?? "", rol, telefono: phone || undefined });
@@ -115,8 +107,6 @@ export default function OnboardingPage() {
         localStorage.setItem("viking_alumnos_peso", JSON.stringify(existing));
       } catch {}
 
-      if (gymSlug) await asociarAlGimnasio(gymSlug);
-
       setUsuario({ id: u.id, nombre, email: u.email ?? "", rol: rolGuardado, telefono: telefono.trim() || undefined });
       router.push("/alumno");
     } catch (e: any) {
@@ -144,9 +134,7 @@ export default function OnboardingPage() {
             <div className="inline-flex items-center justify-center mb-4">
               <img src="/Viking.png" alt="Viking" className="w-24 h-24 object-contain" />
             </div>
-            <h1 className="text-2xl font-extrabold text-white">
-              {gymName ? `Bienvenido a ${gymName}` : "Bienvenido a Viking"}
-            </h1>
+            <h1 className="text-2xl font-extrabold text-white">Bienvenido a Viking</h1>
             <p className="text-white/40 text-sm mt-1">Contanos un poco de vos para empezar</p>
           </div>
 

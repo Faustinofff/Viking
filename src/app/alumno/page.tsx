@@ -8,6 +8,7 @@ import StreakCard from "@/components/streak-card";
 import MealScanner from "@/components/meal-scanner";
 import TutorialButton from "@/components/tutorial-button";
 import StudentGymNotices from "@/components/student-gym-notices";
+import { supabase } from "@/lib/supabase";
 
 const MEAL_CHECK_KEY = "viking_meal_checks";
 
@@ -34,6 +35,32 @@ export default function StudentDashboard() {
   const [completionDates, setCompletionDates] = useState<Set<string>>(new Set());
   const [streakListo, setStreakListo] = useState(false);
   const currentWeek = useAppStore((s) => s.currentWeek);
+  const [inviteRedirecting, setInviteRedirecting] = useState(true);
+
+  // Guarda de incorporación: si hay una invitación firmada activa sin
+  // asociación confirmada en BD, NO se muestra el dashboard general.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: sesion } = await supabase.auth.getSession();
+        const token = sesion.session?.access_token;
+        const res = await fetch("/api/gym/invite", {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.ok && data?.gym?.slug && data?.membership?.complete !== true) {
+            window.location.replace(`/g/${data.gym.slug}`);
+            return;
+          }
+        }
+      } catch {}
+      if (!cancelled) setInviteRedirecting(false);
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (!usuario?.id) return;
@@ -108,6 +135,15 @@ export default function StudentDashboard() {
       return next;
     });
   };
+
+  if (inviteRedirecting) {
+    return (
+      <div className="min-h-[100dvh] bg-bg-primary flex flex-col items-center justify-center gap-3">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm text-zinc-400">Verificando tu acceso de socio…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-5 max-w-lg mx-auto space-y-6">

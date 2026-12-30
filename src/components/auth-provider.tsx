@@ -59,6 +59,18 @@ function loadLastPath(): string | null {
   try { return localStorage.getItem(STORAGE_LAST_PATH); } catch { return null; }
 }
 
+/** Slug de la invitación firmada activa (cookie HttpOnly), o null. */
+async function activeGymInviteSlug(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/gym/invite", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return typeof data?.gym?.slug === "string" ? data.gym.slug : null;
+  } catch {
+    return null;
+  }
+}
+
 // Conserva la query string: la ruta del entrenamiento activo lleva ?rutinaId=&diaId=
 // y perderlos al relanzar es lo que descarta la sesión en curso.
 function currentFullPath(): string {
@@ -99,6 +111,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const user = await getCurrentUser();
       if (user) {
         setUidCookie(user.id);
+        // En /g/<slug> la propia pantalla gestiona la incorporación con DNI y
+        // verificación en backend; no se aplica el flujo general de rol/onboarding.
+        if (window.location.pathname.startsWith("/g/")) {
+          setLoading(false);
+          return;
+        }
+        const inviteSlug = await activeGymInviteSlug();
+        if (inviteSlug) {
+          await hardNavigate(`/g/${inviteSlug}`);
+          setLoading(false);
+          return;
+        }
         const meta = user.user_metadata as Record<string, string> || {};
         const nombre = meta.nombre ?? meta.full_name ?? user.email?.split("@")[0] ?? "";
         const rol = meta.rol as "coach" | "alumno" | undefined;
@@ -135,6 +159,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === "SIGNED_IN" && session) {
         const user = session.user;
         setUidCookie(user.id);
+        // Si hay invitación firmada activa, ninguna sesión puede derivar al
+        // dashboard general sin antes completar la asociación en /g/<slug>.
+        if (!window.location.pathname.startsWith("/g/")) {
+          void activeGymInviteSlug().then((inviteSlug) => {
+            if (inviteSlug) void hardNavigate(`/g/${inviteSlug}`);
+          });
+          return;
+        }
         const meta = user.user_metadata as Record<string, string> || {};
         const nombre = meta.nombre ?? meta.full_name ?? user.email?.split("@")[0] ?? "";
         const rol = meta.rol as "coach" | "alumno" | undefined;
