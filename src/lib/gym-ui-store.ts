@@ -34,12 +34,18 @@ interface GymUiState {
   paymentsSearch: string;
   membersSearch: string;
   membersFiltro: string;
+  // Último resultado del control de ingreso y el instante en que se mostró
+  // (para restaurar el temporizador de auto-ocultado al volver a la sección).
+  lastResult: any | null;
+  lastResultAt: number | null;
 
   setTab: (t: GymTab) => void;
   setDni: (v: string) => void;
   setPaymentsSearch: (v: string) => void;
   setMembersSearch: (v: string) => void;
   setMembersFiltro: (v: string) => void;
+  setResult: (r: any | null) => void;
+  clearResult: () => void;
   setGymData: (d: Partial<Pick<GymUiState, "gymId" | "gymName" | "gymTimezone" | "brandName" | "brandLogoUrl" | "members" | "payments" | "due" | "entries" | "loaded">>) => void;
   reset: () => void;
 }
@@ -60,6 +66,8 @@ const initialState = {
   paymentsSearch: "",
   membersSearch: "",
   membersFiltro: "todos",
+  lastResult: null,
+  lastResultAt: null,
 };
 
 export const useGymUiStore = create<GymUiState>((set) => ({
@@ -69,6 +77,8 @@ export const useGymUiStore = create<GymUiState>((set) => ({
   setPaymentsSearch: (paymentsSearch) => set({ paymentsSearch }),
   setMembersSearch: (membersSearch) => set({ membersSearch }),
   setMembersFiltro: (membersFiltro) => set({ membersFiltro }),
+  setResult: (lastResult) => set({ lastResult, lastResultAt: lastResult ? Date.now() : null }),
+  clearResult: () => set({ lastResult: null, lastResultAt: null }),
   setGymData: (d) => set(d),
   reset: () => set({ ...initialState }),
 }));

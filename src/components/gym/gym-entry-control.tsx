@@ -24,7 +24,10 @@ const RESULT_VISIBLE_MS = 4000;
 export default function GymEntryControl({ gym, reception, onToggleReception, onRegistered }: Props) {
   const dni = useGymUiStore((s) => s.dni);
   const setDni = useGymUiStore((s) => s.setDni);
-  const [result, setResult] = useState<EntryResultData | null>(null);
+  const result = useGymUiStore((s) => s.lastResult);
+  const lastResultAt = useGymUiStore((s) => s.lastResultAt);
+  const setResult = useGymUiStore((s) => s.setResult);
+  const clearResult = useGymUiStore((s) => s.clearResult);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -52,6 +55,25 @@ export default function GymEntryControl({ gym, reception, onToggleReception, onR
     focusInput();
   }, [focusInput]);
 
+  // Restaura el temporizador de auto-ocultado si al volver a la sección
+  // quedaba un resultado visible dentro de la ventana de 4 segundos.
+  useEffect(() => {
+    if (!result || !lastResultAt) return;
+    const remaining = RESULT_VISIBLE_MS - (Date.now() - lastResultAt);
+    if (remaining <= 0) {
+      clearResult();
+      setDni("");
+      return;
+    }
+    clearDismissTimer();
+    dismissTimer.current = setTimeout(() => {
+      clearResult();
+      setDni("");
+      focusInput();
+    }, remaining);
+    return () => clearDismissTimer();
+  }, []); // solo al montar: restaura el estado previo una vez
+
   // Al salir del modo recepción, recuperar el foco.
   useEffect(() => {
     if (!reception) focusInput();
@@ -64,13 +86,13 @@ export default function GymEntryControl({ gym, reception, onToggleReception, onR
       // Cada nuevo resultado reinicia el temporizador de auto-ocultado.
       clearDismissTimer();
       dismissTimer.current = setTimeout(() => {
-        setResult(null);
+        clearResult();
         dismissTimer.current = null;
         setDni("");
         focusInput();
       }, RESULT_VISIBLE_MS);
     },
-    [clearDismissTimer, focusInput]
+    [clearDismissTimer, clearResult, setResult, setDni, focusInput]
   );
 
   const submit = useCallback(async () => {
@@ -79,7 +101,7 @@ export default function GymEntryControl({ gym, reception, onToggleReception, onR
     const limpio = normalizarDni(raw);
     if (!limpio || raw !== limpio) {
       setError("Ingresá un DNI válido de 7 u 8 dígitos, solo números.");
-      setResult(null);
+      clearResult();
       focusInput();
       return;
     }
@@ -97,21 +119,21 @@ export default function GymEntryControl({ gym, reception, onToggleReception, onR
       });
       if (data?.duplicate) {
         setError("Este intento ya fue procesado. Ingresá el DNI nuevamente.");
-        setResult(null);
+        clearResult();
       } else {
         showResult(data);
         onRegistered?.();
       }
     } catch (e: any) {
       setError(e?.message ?? "No se pudo registrar el ingreso.");
-      setResult(null);
+      clearResult();
     } finally {
       inFlight.current = false;
       setLoading(false);
       setDni("");
       focusInput();
     }
-  }, [dni, onRegistered, showResult, focusInput]);
+  }, [dni, onRegistered, showResult, focusInput, clearResult, setDni]);
 
   const statusText = loading
     ? "Procesando ingreso…"
