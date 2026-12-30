@@ -9,6 +9,17 @@ export async function signInWithGoogle() {
   return data;
 }
 
+/** OAuth de socio: vuelve al enlace exclusivo del gimnasio para asociar la cuenta. */
+export async function signInWithGoogleToGym(slug: string) {
+  if (!/^[a-z0-9-]{3,48}$/.test(slug)) throw new Error("Enlace de gimnasio inválido");
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: `${window.location.origin}/g/${slug}` },
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function getCurrentUser() {
   const { data: { user } } = await supabase.auth.getUser();
   return user;

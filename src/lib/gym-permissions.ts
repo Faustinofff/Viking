@@ -15,6 +15,7 @@ export interface GymCoachAuth {
   gymTimezone: string;
   gymName: string;
   gymLogoUrl: string | null;
+  gymSlug: string | null;
 }
 
 export interface GymStudentAuth {
@@ -83,11 +84,21 @@ export async function requireGymCoach(req: Request): Promise<GymCoachAuth | null
 
   if (!link?.gym_id) return null;
 
-  const { data: gym } = await admin
+  let { data: gym } = await admin
     .from("gyms")
-    .select("id, name, timezone, logo_url")
+    .select("id, name, timezone, logo_url, slug")
     .eq("id", link.gym_id)
     .maybeSingle();
+
+  // Compatibilidad transitoria si aún no se aplicó la migración de slug.
+  if (!gym) {
+    const fallback = await admin
+      .from("gyms")
+      .select("id, name, timezone, logo_url")
+      .eq("id", link.gym_id)
+      .maybeSingle();
+    gym = fallback.data as any;
+  }
 
   if (!gym) return null;
 
@@ -98,6 +109,7 @@ export async function requireGymCoach(req: Request): Promise<GymCoachAuth | null
     gymName: gym.name,
     gymTimezone: gym.timezone ?? "America/Argentina/Buenos_Aires",
     gymLogoUrl: gym.logo_url ?? null,
+    gymSlug: (gym as any).slug ?? null,
   };
 }
 

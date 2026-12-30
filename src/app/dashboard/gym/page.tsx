@@ -9,6 +9,7 @@ import GymMembers, { type MemberRow } from "@/components/gym/gym-members";
 import GymPayments, { type PaymentRow } from "@/components/gym/gym-payments";
 import GymDue, { type DueData } from "@/components/gym/gym-due";
 import GymEntriesHistory, { type EntriesData } from "@/components/gym/gym-entries-history";
+import GymLoginPanel from "@/components/gym/gym-login-panel";
 
 const TABS: { id: GymTab; label: string }[] = [
   { id: "ingreso", label: "Control de ingreso" },
@@ -16,6 +17,7 @@ const TABS: { id: GymTab; label: string }[] = [
   { id: "pagos", label: "Pagos" },
   { id: "vencimientos", label: "Vencimientos" },
   { id: "historial", label: "Historial de ingresos" },
+  { id: "login", label: "Login" },
 ];
 
 interface GymInfo {
@@ -23,6 +25,7 @@ interface GymInfo {
   name: string;
   timezone: string;
   logo_url: string | null;
+  slug?: string | null;
 }
 
 function canFullscreen(): boolean {
@@ -64,6 +67,7 @@ export default function GymPage() {
   const uiEntries = useGymUiStore((s) => s.entries);
   const uiLoaded = useGymUiStore((s) => s.loaded);
   const uiGymId = useGymUiStore((s) => s.gymId);
+  const uiGymSlug = useGymUiStore((s) => s.gymSlug);
   const uiBrandName = useGymUiStore((s) => s.brandName);
   const uiBrandLogoUrl = useGymUiStore((s) => s.brandLogoUrl);
   const uiGymName = useGymUiStore((s) => s.gymName);
@@ -93,6 +97,7 @@ export default function GymPage() {
     setGymData({
       gymId: ctx.gym.id,
       gymName: ctx.gym.name,
+      gymSlug: ctx.gym.slug ?? null,
       gymTimezone: ctx.gym.timezone,
       brandName: ctx.branding?.brandName ?? null,
       brandLogoUrl: ctx.branding?.brandLogoUrl ?? null,
@@ -266,6 +271,15 @@ export default function GymPage() {
           {tab === "vencimientos" && uiDue && <GymDue data={uiDue} onReload={reloadAll} />}
           {tab === "historial" && (
             <GymEntriesHistory data={uiEntries} members={uiMembers} onReload={reloadEntries} />
+          )}
+          {tab === "login" && (
+            <GymLoginPanel
+              slug={uiGymSlug}
+              gymName={uiGymName ?? "Gimnasio"}
+              brandName={uiBrandName}
+              brandLogoUrl={uiBrandLogoUrl}
+              onSlugChange={(slug) => setGymData({ gymSlug: slug })}
+            />
           )}
         </>
       )}

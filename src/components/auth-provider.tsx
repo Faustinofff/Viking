@@ -160,6 +160,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } else {
             const section = rol === "coach" ? "/dashboard" : "/alumno";
             const currentPath = window.location.pathname;
+            // En el enlace público de un gimnasio (/g/<slug>), la propia pantalla
+            // asocia la cuenta al gym en servidor antes de redirigir al alumno.
+            if (currentPath.startsWith("/g/")) return;
             const alreadyInside = currentPath === section || currentPath.startsWith(section + "/");
             if (alreadyInside) {
               // Ya está dentro del app logueada (p.ej. en el medio de un entreno):

@@ -115,6 +115,39 @@ export function calcularEstadoCuota(
   return { status: "vigente", days_remaining: dias, puedeIngresar: true };
 }
 
+/** Slug público del gimnasio: minúsculas, números y guiones, 3-48 chars. */
+export function normalizeGymSlug(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+  const s = input
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (s.length < 3) return null;
+  if (!/^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/.test(s)) return null;
+  if (isReservedGymSlug(s)) return null;
+  return s;
+}
+
+const RESERVED_GYM_SLUGS = new Set([
+  "login", "dashboard", "alumno", "admin", "api", "auth", "l", "g",
+  "politica-de-privacidad", "terminos", "privacy", "manifest.json",
+  "sw.js", "viking.png", "icon", "favicon.ico", "robots.txt", "sitemap.xml",
+]);
+
+export function isReservedGymSlug(slug: string): boolean {
+  return RESERVED_GYM_SLUGS.has(slug.toLowerCase());
+}
+
+/** Genera un slug base estable a partir del nombre del gimnasio. */
+export function slugifyGymName(name: string): string {
+  const base = normalizeGymSlug(name) ?? "gimnasio";
+  return base;
+}
+
 export function formatFechaCorta(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = iso.slice(0, 10);

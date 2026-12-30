@@ -13,13 +13,14 @@ import { create } from "zustand";
  * No es cache de autorización: cada ingreso sigue validándose en el backend.
  */
 
-export type GymTab = "ingreso" | "socios" | "pagos" | "vencimientos" | "historial";
+export type GymTab = "ingreso" | "socios" | "pagos" | "vencimientos" | "historial" | "login";
 
 interface GymUiState {
   tab: GymTab;
   // Datos cargados (se conservan entre navegaciones; se refetchean vía reload).
   gymId: string | null;
   gymName: string | null;
+  gymSlug: string | null;
   gymTimezone: string;
   brandName: string | null;
   brandLogoUrl: string | null;
@@ -46,7 +47,7 @@ interface GymUiState {
   setMembersFiltro: (v: string) => void;
   setResult: (r: any | null) => void;
   clearResult: () => void;
-  setGymData: (d: Partial<Pick<GymUiState, "gymId" | "gymName" | "gymTimezone" | "brandName" | "brandLogoUrl" | "members" | "payments" | "due" | "entries" | "loaded">>) => void;
+  setGymData: (d: Partial<Pick<GymUiState, "gymId" | "gymName" | "gymSlug" | "gymTimezone" | "brandName" | "brandLogoUrl" | "members" | "payments" | "due" | "entries" | "loaded">>) => void;
   reset: () => void;
 }
 
@@ -54,6 +55,7 @@ const initialState = {
   tab: "ingreso" as GymTab,
   gymId: null,
   gymName: null,
+  gymSlug: null,
   gymTimezone: "America/Argentina/Buenos_Aires",
   brandName: null,
   brandLogoUrl: null,
