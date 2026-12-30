@@ -16,6 +16,29 @@ export default function OnboardingPage() {
   const [user, setUser] = useState<any>(null);
   const [peso, setPeso] = useState("");
   const [telefono, setTelefono] = useState("");
+  const [inviteChecking, setInviteChecking] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Quien proviene de /g/<slug> SIEMPRE es socio/alumno: nunca se le muestra
+    // la selección de rol. El contexto firmado se conserva en cookie HttpOnly.
+    (async () => {
+      try {
+        const res = await fetch("/api/gym/invite", { cache: "no-store" });
+        const inv = await res.json().catch(() => null);
+        if (!cancelled && res.ok && inv?.ok && inv?.gym?.slug) {
+          const u = await getCurrentUser().catch(() => null);
+          if (u) {
+            await supabase.auth.updateUser({ data: { rol: "alumno" } }).catch(() => {});
+          }
+          router.replace(`/g/${inv.gym.slug}`);
+          return;
+        }
+      } catch {}
+      if (!cancelled) setInviteChecking(false);
+    })();
+    return () => { cancelled = true; };
+  }, [router]);
 
   useEffect(() => {
     const rol = localStorage.getItem("viking_rol") as "coach" | "alumno" | null;
@@ -217,6 +240,19 @@ export default function OnboardingPage() {
             </div>
             <button type="submit" className="btn-primary w-full">Comenzar</button>
           </form>
+        </div>
+      </div>
+    );
+  }
+
+  // Mientras se verifica la invitación del gimnasio, no se renderiza la
+  // pantalla de selección de rol (evita el parpadeo "Soy coach / Soy alumno").
+  if (inviteChecking) {
+    return (
+      <div className="min-h-screen bg-bg-primary flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-white/40 text-sm">Preparando tu acceso...</p>
         </div>
       </div>
     );
